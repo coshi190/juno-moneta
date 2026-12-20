@@ -11,5 +11,7 @@ indexer/generated
 indexer/ponder-env.d.ts
 indexer/package-lock.json
 .DS_Store
-.claude/*
+.frontend/
+.claude/
 CLAUDE.md
+AGENTS.md
