@@ -3,7 +3,6 @@ import schema from 'ponder:schema'
 import { formatEther, parseEther, zeroAddress } from 'viem'
 import { readTrackingTag } from '@coshi190/juno-moneta-sdk'
 import { readERC20Metadata } from './v3-pools.js'
-import { sanitizeUsdPrice, MAX_TOKEN_USD_PRICE } from './price-history.js'
 import { applyPnlTransfer, recordUserSwap } from './user-pnl.js'
 import { foldTokenCandle } from './candles.js'
 import { countsTowardStats } from './parse-swaps.js'
@@ -35,13 +34,7 @@ function defaultSnapshot(tokenAddr: string, chainId: number, launchpadId: string
         chainId,
         launchpadId,
         lastPrice: '0',
-        lastPriceUsd: '0',
-        marketCapNative: '0',
         athMarketCapNative: '0',
-        totalBuys: 0,
-        totalSells: 0,
-        totalVolumeNative: '0',
-        holderCount: 0,
         creatorFeeNative: '0',
         creatorFeeClaimedNative: '0',
         creatorFeeToken: '0',
@@ -49,7 +42,6 @@ function defaultSnapshot(tokenAddr: string, chainId: number, launchpadId: string
         lastSwapAt: 0,
         price1dAgo: null as string | null,
         price1dAgoTimestamp: null as number | null,
-        priceChange1dPct: null as string | null,
         updatedAt: 0,
     }
 }
@@ -183,15 +175,12 @@ async function handleSwap(
     })
 
     const marketCap = computeMarketCapFromReserves(nativeReserve, tokenReserve, curve)
-    const [volume] = orient(amountIn, amountOut)
 
     await foldTokenCandle(context, chainId, tokenAddrLower, 'bc', timestamp, price, preSwapPrice)
 
-    const nativePriceRecord = await context.db.find(schema.nativeUsdPrice, { chainId })
-    const nativeUsd = nativePriceRecord ? parseFloat(nativePriceRecord.price) : 0
-    const priceUsd = sanitizeUsdPrice(price * nativeUsd, MAX_TOKEN_USD_PRICE) ?? 0
-
     if (countsTowardStats(launchpadId, viaFrontend)) {
+        const nativePriceRecord = await context.db.find(schema.nativeUsdPrice, { chainId })
+        const nativeUsd = nativePriceRecord ? parseFloat(nativePriceRecord.price) : 0
         await recordUserSwap(
             context,
             chainId,
@@ -214,10 +203,9 @@ async function handleSwap(
     })
     const snap = existingSnapshot ?? defaultSnapshot(tokenAddrLower, chainId, launchpadId)
 
-    const marketCapNative = formatEther(marketCap)
     const prevAthNative = snap.athMarketCapNative ?? '0'
 
-    let { price1dAgo, price1dAgoTimestamp, priceChange1dPct } = snap
+    let { price1dAgo, price1dAgoTimestamp } = snap
     const day = (t: number) => Math.floor(t / 86400)
     if (
         (snap.lastSwapAt ?? 0) > 0 &&
@@ -226,26 +214,17 @@ async function handleSwap(
         price1dAgo = snap.lastPrice ?? '0'
         price1dAgoTimestamp = snap.lastSwapAt
     }
-    const pastPrice = parseFloat(price1dAgo ?? '0')
-    if (pastPrice > 0 && price > 0) {
-        priceChange1dPct = (((price - pastPrice) / pastPrice) * 100).toString()
-    }
 
     const values = {
         lastPrice: price > 0 ? price.toString() : (snap.lastPrice ?? '0'),
-        lastPriceUsd: priceUsd > 0 ? priceUsd.toString() : (snap.lastPriceUsd ?? '0'),
-        marketCapNative,
-        athMarketCapNative: marketCap > parseEther(prevAthNative) ? marketCapNative : prevAthNative,
-        totalBuys: (snap.totalBuys ?? 0) + (isBuy ? 1 : 0),
-        totalSells: (snap.totalSells ?? 0) + (isBuy ? 0 : 1),
-        totalVolumeNative: (BigInt(snap.totalVolumeNative ?? '0') + volume).toString(),
+        athMarketCapNative:
+            marketCap > parseEther(prevAthNative) ? formatEther(marketCap) : prevAthNative,
         creatorFeeNative: (
             BigInt(snap.creatorFeeNative ?? '0') + (creatorFeeNative ?? 0n)
         ).toString(),
         lastSwapAt: timestamp,
         price1dAgo,
         price1dAgoTimestamp,
-        priceChange1dPct,
         updatedAt: timestamp,
     }
     if (existingSnapshot) {
@@ -326,19 +305,8 @@ async function handleTransfer({ event, context }: HandlerArgs, chainId: number) 
             event.transaction.hash,
             timestamp
         )
-    const lost = fromIsHolder && (await move(fromLower, -value)).crossedToZero
-    const gained = toIsHolder && (await move(toLower, value)).crossedToPositive
-    if (!lost && !gained) return
-
-    const snap = await context.db.find(schema.tokenSnapshot, { tokenAddr: tokenAddrLower })
-    if (!snap) return
-    const prev = snap.holderCount ?? 0
-    const holderCount = Math.max(0, prev - (lost ? 1 : 0)) + (gained ? 1 : 0)
-    if (holderCount !== prev) {
-        await context.db
-            .update(schema.tokenSnapshot, { tokenAddr: tokenAddrLower })
-            .set({ holderCount })
-    }
+    if (fromIsHolder) await move(fromLower, -value)
+    if (toIsHolder) await move(toLower, value)
 }
 
 async function applyHolderDelta(
@@ -375,11 +343,6 @@ async function applyHolderDelta(
         txHash,
         timestamp
     )
-
-    return {
-        crossedToPositive: oldBalance <= 0n && newBalance > 0n,
-        crossedToZero: oldBalance > 0n && newBalance <= 0n,
-    }
 }
 
 type DynamicEvent = Parameters<typeof ponder.on>[0]

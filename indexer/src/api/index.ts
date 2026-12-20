@@ -17,7 +17,9 @@ import {
     makePriceAt,
     computePriceFromSqrtPriceX96,
     sanitizePricePoints,
+    sanitizeUsdPrice,
     parseTokenUsdPrice,
+    MAX_TOKEN_USD_PRICE,
     type PricePoint,
 } from '../price-history.js'
 
@@ -37,15 +39,24 @@ async function priceMapForTokens(
     if (tokenAddrs.length === 0) return prices
 
     const v3Ids = tokenAddrs.map((t) => `${chainId}-${t}`)
-    const [v3Snaps, bcSnaps] = await Promise.all([
+    const [v3Snaps, bcSnaps, [nativePriceRow]] = await Promise.all([
         db.select().from(schema.v3TokenSnapshot).where(inArray(schema.v3TokenSnapshot.id, v3Ids)),
         db
             .select()
             .from(schema.tokenSnapshot)
             .where(inArray(schema.tokenSnapshot.tokenAddr, tokenAddrs)),
+        db
+            .select()
+            .from(schema.nativeUsdPrice)
+            .where(eq(schema.nativeUsdPrice.chainId, chainId))
+            .limit(1),
     ])
 
-    for (const s of bcSnaps) prices.set(s.tokenAddr, parseTokenUsdPrice(s.lastPriceUsd))
+    const nativeUsd = nativePriceRow ? parseFloat(nativePriceRow.price) : 0
+    for (const s of bcSnaps) {
+        const priceNative = parseFloat(s.lastPrice ?? '')
+        prices.set(s.tokenAddr, sanitizeUsdPrice(priceNative * nativeUsd, MAX_TOKEN_USD_PRICE))
+    }
     for (const s of v3Snaps) {
         const p = parseTokenUsdPrice(s.lastPriceUsd)
         if (p !== null) prices.set(s.tokenAddr, p)

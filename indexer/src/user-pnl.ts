@@ -2,7 +2,12 @@ import schema from 'ponder:schema'
 import { formatEther, formatUnits } from 'viem'
 import { getStablecoins } from './registry.js'
 import { isJunoswapProtocol } from './parse-swaps.js'
-import { sanitizeUsdPrice, parseTokenUsdPrice, MAX_NATIVE_USD_PRICE } from './price-history.js'
+import {
+    sanitizeUsdPrice,
+    parseTokenUsdPrice,
+    MAX_NATIVE_USD_PRICE,
+    MAX_TOKEN_USD_PRICE,
+} from './price-history.js'
 
 type PnlRow = {
     position: number
@@ -35,13 +40,16 @@ async function upsertPnl(
 
 async function priceUsdNow(context: any, chainId: number, tokenAddr: string): Promise<number> {
     const v3 = await context.db.find(schema.v3TokenSnapshot, { id: `${chainId}-${tokenAddr}` })
-    return (
-        parseTokenUsdPrice(v3?.lastPriceUsd) ??
-        parseTokenUsdPrice(
-            (await context.db.find(schema.tokenSnapshot, { tokenAddr }))?.lastPriceUsd
-        ) ??
-        0
-    )
+    const v3Price = parseTokenUsdPrice(v3?.lastPriceUsd)
+    if (v3Price !== null) return v3Price
+
+    const [bc, nativePrice] = await Promise.all([
+        context.db.find(schema.tokenSnapshot, { tokenAddr }),
+        context.db.find(schema.nativeUsdPrice, { chainId }),
+    ])
+    const priceNative = parseFloat(bc?.lastPrice ?? '')
+    const nativeUsd = nativePrice ? parseFloat(nativePrice.price) : 0
+    return sanitizeUsdPrice(priceNative * nativeUsd, MAX_TOKEN_USD_PRICE) ?? 0
 }
 
 export async function applyPnlTransfer(

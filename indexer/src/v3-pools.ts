@@ -341,8 +341,7 @@ async function updateGraduatedTokenSnapshot(
     context: any,
     pool: { fee: number },
     side: Side,
-    event: any,
-    nativeUsd: number
+    event: any
 ) {
     if (pool.fee !== GRADUATED_FEE_TIER || !side) return
     const { tokenAddr, tokenIsToken0 } = side
@@ -351,15 +350,12 @@ async function updateGraduatedTokenSnapshot(
     const snap = await context.db.find(schema.tokenSnapshot, { tokenAddr })
     if (!snap) return
 
-    const { amount0, amount1, sqrtPriceX96 } = event.args
+    const { sqrtPriceX96 } = event.args
     const timestamp = Number(event.block.timestamp)
     const priceNative = computePriceFromSqrtPriceX96(sqrtPriceX96, tokenIsToken0, 18, 18)
     const marketCap = priceNative * 1_000_000_000
-    const priceUsd = nativeUsd > 0 ? priceNative * nativeUsd : 0
-    const isBuy = (tokenIsToken0 ? amount0 : amount1) < 0n
-    const nativeVolume = abs(tokenIsToken0 ? amount1 : amount0)
 
-    let { price1dAgo, price1dAgoTimestamp, priceChange1dPct } = snap
+    let { price1dAgo, price1dAgoTimestamp } = snap
     if (
         (snap.lastSwapAt ?? 0) > 0 &&
         (!snap.price1dAgoTimestamp ||
@@ -368,26 +364,16 @@ async function updateGraduatedTokenSnapshot(
         price1dAgo = snap.lastPrice ?? '0'
         price1dAgoTimestamp = snap.lastSwapAt
     }
-    const pastPrice = parseFloat(price1dAgo ?? '0')
-    if (pastPrice > 0 && priceNative > 0) {
-        priceChange1dPct = (((priceNative - pastPrice) / pastPrice) * 100).toString()
-    }
 
     await context.db.update(schema.tokenSnapshot, { tokenAddr }).set({
         lastPrice: priceNative > 0 ? priceNative.toString() : snap.lastPrice,
-        lastPriceUsd: priceUsd > 0 ? priceUsd.toString() : (snap.lastPriceUsd ?? '0'),
-        marketCapNative: marketCap.toString(),
         athMarketCapNative: Math.max(
             marketCap,
             parseFloat(snap.athMarketCapNative ?? '0')
         ).toString(),
-        totalBuys: (snap.totalBuys ?? 0) + (isBuy ? 1 : 0),
-        totalSells: (snap.totalSells ?? 0) + (isBuy ? 0 : 1),
-        totalVolumeNative: (BigInt(snap.totalVolumeNative ?? '0') + nativeVolume).toString(),
         lastSwapAt: timestamp,
         price1dAgo,
         price1dAgoTimestamp,
-        priceChange1dPct,
         updatedAt: timestamp,
     })
 }
@@ -434,7 +420,7 @@ async function handleSwap(context: any, chainId: number, event: any) {
     await upsertPoolDayVolume(context, chainId, poolAddress, timestamp, volumeUsd)
     await updateV3TokenSnapshot(context, chainId, side, sqrtPriceX96, timestamp, nativeUsd)
     await recordV3SwapEvent(context, chainId, event, pool, poolAddress, timestamp)
-    await updateGraduatedTokenSnapshot(context, pool, side, event, nativeUsd)
+    await updateGraduatedTokenSnapshot(context, pool, side, event)
 }
 
 const { kubTestnet, bitkub, jbc } = getChains()

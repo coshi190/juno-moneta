@@ -86,13 +86,7 @@ export const tokenSnapshot = onchainTable('token_snapshot', (t) => ({
     chainId: t.integer().notNull(),
     launchpadId: t.text().notNull().default('junoswap'),
     lastPrice: t.text().default('0'),
-    lastPriceUsd: t.text().default('0'),
-    marketCapNative: t.text().default('0'),
     athMarketCapNative: t.text().default('0'),
-    totalBuys: t.integer().default(0),
-    totalSells: t.integer().default(0),
-    totalVolumeNative: t.text().default('0'),
-    holderCount: t.integer().default(0),
     creatorFeeNative: t.text().default('0'),
     creatorFeeClaimedNative: t.text().default('0'),
     creatorFeeToken: t.text().default('0'),
@@ -100,7 +94,6 @@ export const tokenSnapshot = onchainTable('token_snapshot', (t) => ({
     lastSwapAt: t.integer(),
     price1dAgo: t.text(),
     price1dAgoTimestamp: t.integer(),
-    priceChange1dPct: t.text(),
     updatedAt: t.integer().notNull(),
 }))
 

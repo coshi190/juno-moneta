@@ -127,13 +127,7 @@ export interface TokenSnapshot {
     chainId: number
     launchpadId: string
     lastPrice: string | null
-    lastPriceUsd: string | null
-    marketCapNative: string | null
     athMarketCapNative: string | null
-    totalBuys: number | null
-    totalSells: number | null
-    totalVolumeNative: string | null
-    holderCount: number | null
     creatorFeeNative: string | null
     creatorFeeClaimedNative: string | null
     creatorFeeToken: string | null
@@ -141,7 +135,6 @@ export interface TokenSnapshot {
     lastSwapAt: number | null
     price1dAgo: string | null
     price1dAgoTimestamp: number | null
-    priceChange1dPct: string | null
     updatedAt: number
 }
 
