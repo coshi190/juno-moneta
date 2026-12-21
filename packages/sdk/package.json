@@ -1,6 +1,6 @@
 {
     "name": "@coshi190/juno-moneta-sdk",
-    "version": "0.59.1",
+    "version": "0.59.2",
     "description": "Chain-facing primitives",
     "license": "MIT",
     "repository": {

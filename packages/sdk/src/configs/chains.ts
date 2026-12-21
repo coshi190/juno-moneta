@@ -27,15 +27,6 @@ const WRAPPED_NATIVE_ADDRESSES: Record<number, Address> = byChainId(
     (address) => address as Address
 )
 
-const STABLECOIN_ADDRESSES: Record<number, ReadonlySet<string>> = byChainId(
-    chains.stablecoins as Record<string, string[]>,
-    (addresses) => new Set(addresses)
-)
-
 export function getWrappedNativeAddress(chainId: number): Address | undefined {
     return WRAPPED_NATIVE_ADDRESSES[chainId]
-}
-
-export function getStablecoins(chainId: number): ReadonlySet<string> | undefined {
-    return STABLECOIN_ADDRESSES[chainId]
 }
