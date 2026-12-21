@@ -1,7 +1,19 @@
 import { formatEther, parseEther } from 'viem'
-import { bigIntSqrt } from '../pool/liquidity-math.js'
 
 const MAX_UINT160 = (1n << 160n) - 1n
+
+function bigIntSqrt(n: bigint): bigint {
+    if (n < 0n) throw new Error('square root of negative')
+    if (n < 2n) return n
+
+    let x = 1n << BigInt((n.toString(2).length + 1) >> 1)
+    let y = (x + n / x) / 2n
+    while (y < x) {
+        x = y
+        y = (x + n / x) / 2n
+    }
+    return x
+}
 
 export interface CurveParams {
     virtualReserve: bigint
