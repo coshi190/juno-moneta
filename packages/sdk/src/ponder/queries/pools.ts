@@ -106,8 +106,13 @@ export async function fetchV3Tokens(
     ])
     if (!snapshots) return tokens
     const snapshotMap = new Map(snapshots.map((row) => [row.tokenAddr, row]))
+    const wrappedNative = getWrappedNativeAddress(chainId)?.toLowerCase()
     return tokens.map((token) => {
-        const lastPriceNative = snapshotMap.get(token.address)?.lastPriceNative ?? null
+        const isWrappedNative =
+            wrappedNative !== undefined && token.address.toLowerCase() === wrappedNative
+        const lastPriceNative = isWrappedNative
+            ? '1'
+            : (snapshotMap.get(token.address)?.lastPriceNative ?? null)
         const priceNative = parseFloat(lastPriceNative ?? '')
         const priceUsd =
             nativeUsd !== null && nativeUsd > 0 && Number.isFinite(priceNative) && priceNative > 0
