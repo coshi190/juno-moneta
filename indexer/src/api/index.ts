@@ -18,7 +18,6 @@ import {
     computePriceFromSqrtPriceX96,
     sanitizePricePoints,
     sanitizeUsdPrice,
-    parseTokenUsdPrice,
     MAX_TOKEN_USD_PRICE,
     type PricePoint,
 } from '../price-history.js'
@@ -58,7 +57,8 @@ async function priceMapForTokens(
         prices.set(s.tokenAddr, sanitizeUsdPrice(priceNative * nativeUsd, MAX_TOKEN_USD_PRICE))
     }
     for (const s of v3Snaps) {
-        const p = parseTokenUsdPrice(s.lastPriceUsd)
+        const priceNative = parseFloat(s.lastPriceNative ?? '')
+        const p = sanitizeUsdPrice(priceNative * nativeUsd, MAX_TOKEN_USD_PRICE)
         if (p !== null) prices.set(s.tokenAddr, p)
     }
     return prices

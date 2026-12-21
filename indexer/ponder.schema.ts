@@ -275,7 +275,6 @@ export const v3TokenSnapshot = onchainTable('v3_token_snapshot', (t) => ({
     chainId: t.integer().notNull(),
     tokenAddr: t.text().notNull(),
     lastPriceNative: t.text().default('0'),
-    lastPriceUsd: t.text().default('0'),
     lastSwapAt: t.integer(),
     updatedAt: t.integer().notNull(),
 }))

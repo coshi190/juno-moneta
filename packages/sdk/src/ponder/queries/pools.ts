@@ -16,6 +16,8 @@ import {
 } from '../../pool/pool-math.js'
 import { fetchAllRows, type Items, type Row } from './internal.js'
 
+const MAX_TOKEN_USD_PRICE = 1e12
+
 const POOL_FIELDS = [
     'address',
     'token0',
@@ -57,13 +59,12 @@ const SNAPSHOT_POINT_FIELDS = [
 const V3_TOKEN_PRICE_FIELDS = [
     'tokenAddr',
     'lastPriceNative',
-    'lastPriceUsd',
 ] as const satisfies readonly (keyof V3TokenSnapshot)[]
 
 type V3TokenPriceRow = Row<V3TokenSnapshot, typeof V3_TOKEN_PRICE_FIELDS>
 export type V3PoolRow = Row<V3Pool, typeof POOL_FIELDS>
 export type V3TokenRow = Row<V3Token, typeof TOKEN_FIELDS> &
-    Partial<Omit<V3TokenPriceRow, 'tokenAddr'>>
+    Partial<Omit<V3TokenPriceRow, 'tokenAddr'> & { lastPriceUsd: string | null }>
 export type V3PoolDayVolumeRow = Row<V3PoolDayVolume, typeof DAY_VOLUME_FIELDS>
 export type V3PoolStateRow = Row<V3PoolState, typeof POOL_STATE_FIELDS>
 export type NativeUsdPricePoint = Row<NativeUsdPriceSnapshot, typeof SNAPSHOT_POINT_FIELDS>
@@ -91,7 +92,7 @@ export async function fetchV3Tokens(
     client: PonderClient,
     { chainId, prices = false }: { chainId: number; prices?: boolean }
 ): Promise<V3TokenRow[]> {
-    const [tokens, snapshots] = await Promise.all([
+    const [tokens, snapshots, nativeUsd] = await Promise.all([
         fetchAllRows<V3TokenRow>(client, 'v3Token', { chainId }, TOKEN_FIELDS),
         prices
             ? fetchAllRows<V3TokenPriceRow>(
@@ -101,15 +102,24 @@ export async function fetchV3Tokens(
                   V3_TOKEN_PRICE_FIELDS
               )
             : null,
+        prices ? fetchNativeUsdPrice(client, { chainId }) : null,
     ])
     if (!snapshots) return tokens
     const snapshotMap = new Map(snapshots.map((row) => [row.tokenAddr, row]))
     return tokens.map((token) => {
-        const snapshot = snapshotMap.get(token.address)
+        const lastPriceNative = snapshotMap.get(token.address)?.lastPriceNative ?? null
+        const priceNative = parseFloat(lastPriceNative ?? '')
+        const priceUsd =
+            nativeUsd !== null && nativeUsd > 0 && Number.isFinite(priceNative) && priceNative > 0
+                ? priceNative * nativeUsd
+                : null
         return {
             ...token,
-            lastPriceNative: snapshot?.lastPriceNative ?? null,
-            lastPriceUsd: snapshot?.lastPriceUsd ?? null,
+            lastPriceNative,
+            lastPriceUsd:
+                priceUsd !== null && Number.isFinite(priceUsd) && priceUsd <= MAX_TOKEN_USD_PRICE
+                    ? priceUsd.toString()
+                    : null,
         }
     })
 }

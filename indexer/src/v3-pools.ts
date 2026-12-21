@@ -99,8 +99,11 @@ async function swapVolumeUsd(
     if (stable) return Number(stable[1]) / 10 ** (await decimalsOf(context, chainId, stable[0]))
     for (const [addr, amount] of legs) {
         const snap = await context.db.find(schema.v3TokenSnapshot, { id: `${chainId}-${addr}` })
-        const priceUsd = parseFloat(snap?.lastPriceUsd ?? '0')
-        if (priceUsd > 0) {
+        const priceUsd = sanitizeUsdPrice(
+            parseFloat(snap?.lastPriceNative ?? '0') * nativeUsd,
+            MAX_TOKEN_USD_PRICE
+        )
+        if (priceUsd !== null) {
             return (Number(amount) / 10 ** (await decimalsOf(context, chainId, addr))) * priceUsd
         }
     }
@@ -202,18 +205,14 @@ async function updateV3TokenSnapshot(
     chainId: number,
     side: Side,
     sqrtPriceX96: bigint,
-    timestamp: number,
-    nativeUsd: number
+    timestamp: number
 ) {
     if (!side) return
     const { tokenAddr, tokenIsToken0 } = side
     const decimals = await decimalsOf(context, chainId, tokenAddr)
     const priceNative = computePriceFromSqrtPriceX96(sqrtPriceX96, tokenIsToken0, decimals, 18)
-    const rawPriceUsd = nativeUsd > 0 ? priceNative * nativeUsd : 0
-    const priceUsd = sanitizeUsdPrice(rawPriceUsd, MAX_TOKEN_USD_PRICE) ?? 0
     const row = {
         lastPriceNative: priceNative.toString(),
-        lastPriceUsd: priceUsd.toString(),
         lastSwapAt: timestamp,
         updatedAt: timestamp,
     }
@@ -225,16 +224,8 @@ async function updateV3TokenSnapshot(
 
 export async function refreshV3TokenPrice(context: any, chainId: number, pool: Pool, event: any) {
     const side = nativeSide(pool, getWrappedNativeAddress(chainId))
-    const nativeUsd = await getNativeUsd(context, chainId)
     const timestamp = Number(event.block.timestamp)
-    await updateV3TokenSnapshot(
-        context,
-        chainId,
-        side,
-        event.args.sqrtPriceX96,
-        timestamp,
-        nativeUsd
-    )
+    await updateV3TokenSnapshot(context, chainId, side, event.args.sqrtPriceX96, timestamp)
 }
 
 export async function recordV3SwapEvent(
@@ -418,7 +409,7 @@ async function handleSwap(context: any, chainId: number, event: any) {
     const nativeUsd = await getNativeUsd(context, chainId)
     const volumeUsd = await swapVolumeUsd(context, chainId, pool, side, amount0, amount1, nativeUsd)
     await upsertPoolDayVolume(context, chainId, poolAddress, timestamp, volumeUsd)
-    await updateV3TokenSnapshot(context, chainId, side, sqrtPriceX96, timestamp, nativeUsd)
+    await updateV3TokenSnapshot(context, chainId, side, sqrtPriceX96, timestamp)
     await recordV3SwapEvent(context, chainId, event, pool, poolAddress, timestamp)
     await updateGraduatedTokenSnapshot(context, pool, side, event)
 }

@@ -10,10 +10,6 @@ export function sanitizeUsdPrice(value: number, maxPrice: number): number | null
     return Number.isFinite(value) && value > 0 && value <= maxPrice ? value : null
 }
 
-export function parseTokenUsdPrice(raw: string | null | undefined): number | null {
-    return raw ? sanitizeUsdPrice(parseFloat(raw), MAX_TOKEN_USD_PRICE) : null
-}
-
 export function sanitizePricePoints(points: readonly PricePoint[]): PricePoint[] {
     const finite = points.filter((p) => Number.isFinite(p.price) && p.price > 0)
     const median = Float64Array.from(finite, (p) => p.price).sort()[finite.length >> 1]!

@@ -278,7 +278,6 @@ export interface V3TokenSnapshot {
     chainId: number
     tokenAddr: string
     lastPriceNative: string | null
-    lastPriceUsd: string | null
     lastSwapAt: number | null
     updatedAt: number
 }
