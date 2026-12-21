@@ -1,5 +1,6 @@
 import { formatEther } from 'viem'
-import { computePnl, computePoints } from '@coshi190/juno-moneta-sdk'
+import { computePoints } from '@coshi190/juno-moneta-sdk'
+import { computePnl } from './pnl.js'
 import { isJunoswapProtocol } from './parse-swaps.js'
 
 export interface LeaderboardSwapEvent {

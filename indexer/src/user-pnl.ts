@@ -1,21 +1,15 @@
 import schema from 'ponder:schema'
-import { formatEther, formatUnits } from 'viem'
+import { formatEther } from 'viem'
 import { getStablecoins } from './registry.js'
 import { isJunoswapProtocol } from './parse-swaps.js'
+import { EMPTY_FOLD, foldSwap, type PnlFold } from './pnl.js'
 import { sanitizeUsdPrice, MAX_NATIVE_USD_PRICE, MAX_TOKEN_USD_PRICE } from './price-history.js'
 
-type PnlRow = {
-    position: number
-    costPoolUsd: number
-    realizedUsd: number
-    totalInvestedUsd: number
-}
-
-const rowOf = (existing: PnlRow | null | undefined): PnlRow => ({
-    position: existing?.position ?? 0,
-    costPoolUsd: existing?.costPoolUsd ?? 0,
-    realizedUsd: existing?.realizedUsd ?? 0,
-    totalInvestedUsd: existing?.totalInvestedUsd ?? 0,
+const rowOf = (existing: PnlFold | null | undefined): PnlFold => ({
+    position: existing?.position ?? EMPTY_FOLD.position,
+    costPoolUsd: existing?.costPoolUsd ?? EMPTY_FOLD.costPoolUsd,
+    realizedUsd: existing?.realizedUsd ?? EMPTY_FOLD.realizedUsd,
+    totalInvestedUsd: existing?.totalInvestedUsd ?? EMPTY_FOLD.totalInvestedUsd,
 })
 
 async function upsertPnl(
@@ -23,7 +17,7 @@ async function upsertPnl(
     chainId: number,
     tokenAddr: string,
     user: string,
-    next: PnlRow,
+    next: PnlFold,
     timestamp: number
 ) {
     const id = `${chainId}-${tokenAddr}-${user}`
@@ -160,41 +154,37 @@ export async function recordUserSwap(
         context.db.find(schema.userTokenPnl, { id: `${chainId}-${t}-${u}` }),
         context.db.find(schema.launchToken, { tokenAddr: t }),
     ])
+    if (!tracked) {
+        const next = foldSwap(
+            rowOf(existing),
+            { isBuy, amountIn: grossAmountInWei, amountOut: amountOutWei },
+            safeNativeUsd,
+            decimals
+        )
+        await upsertPnl(context, chainId, t, u, next, timestamp)
+        return
+    }
+
     const next = rowOf(existing)
-    const tokens = parseFloat(
-        formatUnits(BigInt(isBuy ? amountOutWei : grossAmountInWei), decimals)
-    )
     const usd =
         parseFloat(formatEther(BigInt(isBuy ? grossAmountInWei : amountOutWei))) * safeNativeUsd
+    const legId = `${chainId}-${txHash}-${t}-${u}`
+    const leg = await context.db.find(schema.pnlTxLeg, { id: legId })
 
     if (isBuy) {
         next.costPoolUsd += usd
         next.totalInvestedUsd += usd
-        if (!tracked) {
-            next.position += tokens
-        } else {
-            const legId = `${chainId}-${txHash}-${t}-${u}`
-            const leg = await context.db.find(schema.pnlTxLeg, { id: legId })
-            if (leg) next.costPoolUsd = Math.max(0, next.costPoolUsd - leg.inCostUsd)
-            await context.db
-                .insert(schema.pnlTxLeg)
-                .values({ id: legId, buySeen: 1 })
-                .onConflictDoUpdate({ inCostUsd: 0, buySeen: 1 })
-        }
-    } else if (tracked) {
-        const legId = `${chainId}-${txHash}-${t}-${u}`
-        const leg = await context.db.find(schema.pnlTxLeg, { id: legId })
+        if (leg) next.costPoolUsd = Math.max(0, next.costPoolUsd - leg.inCostUsd)
+        await context.db
+            .insert(schema.pnlTxLeg)
+            .values({ id: legId, buySeen: 1 })
+            .onConflictDoUpdate({ inCostUsd: 0, buySeen: 1 })
+    } else {
         next.realizedUsd += usd - (leg?.outCostUsd ?? 0)
         await context.db
             .insert(schema.pnlTxLeg)
             .values({ id: legId, sellSeen: 1 })
             .onConflictDoUpdate({ outCostUsd: 0, sellSeen: 1 })
-    } else {
-        const avg = next.position > 0 ? next.costPoolUsd / next.position : 0
-        const sold = Math.min(tokens, next.position)
-        next.realizedUsd += usd - avg * sold
-        next.costPoolUsd -= avg * sold
-        next.position = Math.max(0, next.position - tokens)
     }
     await upsertPnl(context, chainId, t, u, next, timestamp)
 }

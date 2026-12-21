@@ -42,7 +42,5 @@ export { fetchReferralBindings, fetchReferralRewards } from './ponder/queries/re
 export { fetchUserStats } from './ponder/queries/user-stats.js'
 export { fetchIndexerStatus } from './ponder/queries/status.js'
 
-export { computePnl } from './portfolio/pnl.js'
-
 export { computePoints } from './rewards/points.js'
 export { readTrackingTag } from './rewards/tracking.js'

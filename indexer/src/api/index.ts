@@ -3,7 +3,8 @@ import schema from 'ponder:schema'
 import { graphql, eq, and, gte, inArray, type AnyPgColumn } from 'ponder'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { computePnl, computePoints } from '@coshi190/juno-moneta-sdk'
+import { computePoints } from '@coshi190/juno-moneta-sdk'
+import { computePnl } from '../pnl.js'
 import { getWrappedNativeAddress } from '../registry.js'
 import {
     countsTowardStats,

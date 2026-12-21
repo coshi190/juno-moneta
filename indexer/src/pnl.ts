@@ -32,9 +32,39 @@ export interface ComputePnlInput {
     priceUsdByToken?: Map<string, number | null>
 }
 
-const EMPTY_FOLD: PnlFold = { position: 0, costPoolUsd: 0, realizedUsd: 0, totalInvestedUsd: 0 }
+export const EMPTY_FOLD: PnlFold = {
+    position: 0,
+    costPoolUsd: 0,
+    realizedUsd: 0,
+    totalInvestedUsd: 0,
+}
 
 const pct = (pnl: number, invested: number) => (invested > 0 ? (pnl / invested) * 100 : 0)
+
+export function foldSwap(
+    fold: PnlFold,
+    event: Pick<PnlSwapEvent, 'isBuy' | 'amountIn' | 'amountOut'>,
+    nativeUsd: number,
+    decimals = 18
+): PnlFold {
+    const f = { ...fold }
+    const tokenWei = BigInt(event.isBuy ? event.amountOut : event.amountIn)
+    const nativeWei = BigInt(event.isBuy ? event.amountIn : event.amountOut)
+    const tokens = parseFloat(formatUnits(tokenWei, decimals))
+    const usd = parseFloat(formatEther(nativeWei)) * nativeUsd
+    if (event.isBuy) {
+        f.position += tokens
+        f.costPoolUsd += usd
+        f.totalInvestedUsd += usd
+    } else {
+        const costOfSold =
+            f.position > 0 ? (f.costPoolUsd / f.position) * Math.min(tokens, f.position) : 0
+        f.realizedUsd += usd - costOfSold
+        f.costPoolUsd -= costOfSold
+        f.position = Math.max(0, f.position - tokens)
+    }
+    return f
+}
 
 export function computePnl({
     folds,
@@ -48,23 +78,15 @@ export function computePnl({
 
     for (const e of [...events].sort((a, b) => a.timestamp - b.timestamp)) {
         const addr = e.tokenAddr.toLowerCase()
-        const f = { ...(foldsByToken.get(addr) ?? EMPTY_FOLD) }
-        const tokenWei = BigInt(e.isBuy ? e.amountOut : e.amountIn)
-        const nativeWei = BigInt(e.isBuy ? e.amountIn : e.amountOut)
-        const tokens = parseFloat(formatUnits(tokenWei, decimalsByToken?.get(addr) ?? 18))
-        const usd = parseFloat(formatEther(nativeWei)) * (nativeUsdAt?.(e.timestamp) ?? 0)
-        if (e.isBuy) {
-            f.position += tokens
-            f.costPoolUsd += usd
-            f.totalInvestedUsd += usd
-        } else {
-            const costOfSold =
-                f.position > 0 ? (f.costPoolUsd / f.position) * Math.min(tokens, f.position) : 0
-            f.realizedUsd += usd - costOfSold
-            f.costPoolUsd -= costOfSold
-            f.position = Math.max(0, f.position - tokens)
-        }
-        foldsByToken.set(addr, f)
+        foldsByToken.set(
+            addr,
+            foldSwap(
+                foldsByToken.get(addr) ?? EMPTY_FOLD,
+                e,
+                nativeUsdAt?.(e.timestamp) ?? 0,
+                decimalsByToken?.get(addr) ?? 18
+            )
+        )
     }
 
     const perToken = new Map<string, TokenPnl>()
