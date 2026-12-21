@@ -174,10 +174,7 @@ function poolValueUsd(
         return Number(formatEther(native)) * nativeUsd
     }
     if (price0 === null || price1 === null) return null
-    return (
-        (Number(r0) / 10 ** t0.decimals) * price0 +
-        (Number(r1) / 10 ** t1.decimals) * price1
-    )
+    return (Number(r0) / 10 ** t0.decimals) * price0 + (Number(r1) / 10 ** t1.decimals) * price1
 }
 
 function computePoolVolumesUsd(
