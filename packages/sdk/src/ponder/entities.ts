@@ -66,14 +66,6 @@ export interface NativeUsdPrice {
     updatedAt: number
 }
 
-export interface NativeUsdPriceSnapshot {
-    id: string
-    chainId: number
-    price: string
-    timestamp: number
-    blockNumber: number
-}
-
 export interface ReferralBinding {
     referee: string
     referrer: string

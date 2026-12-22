@@ -2,7 +2,6 @@ import { formatEther } from 'viem'
 import type { PonderClient } from '../client.js'
 import type {
     NativeUsdPrice,
-    NativeUsdPriceSnapshot,
     V3Pool,
     V3PoolDayVolume,
     V3PoolState,
@@ -30,7 +29,6 @@ const POOL_STATE_FIELDS = [
     'tick',
     'liquidity',
 ] as const
-const SNAPSHOT_POINT_FIELDS = ['timestamp', 'price'] as const
 const TOKEN_PRICE_FIELDS = ['tokenAddr', 'lastPriceNative'] as const
 
 type V3TokenPriceRow = Row<V3TokenSnapshot, typeof TOKEN_PRICE_FIELDS>
@@ -39,7 +37,6 @@ export type V3TokenRow = Row<V3Token, typeof TOKEN_FIELDS> &
     Partial<Omit<V3TokenPriceRow, 'tokenAddr'> & { lastPriceUsd: string | null }>
 export type V3PoolDayVolumeRow = Row<V3PoolDayVolume, typeof DAY_VOLUME_FIELDS>
 export type V3PoolStateRow = Row<V3PoolState, typeof POOL_STATE_FIELDS>
-export type NativeUsdPricePoint = Row<NativeUsdPriceSnapshot, typeof SNAPSHOT_POINT_FIELDS>
 
 export interface V3PoolFilter {
     chainId: number
@@ -132,19 +129,6 @@ export async function fetchNativeUsdPrice(
     )
     const price = parseFloat(data.nativeUsdPrices.items[0]?.price ?? '')
     return Number.isFinite(price) ? price : null
-}
-
-export function fetchNativeUsdPriceSnapshots(
-    client: PonderClient,
-    { chainId }: { chainId: number }
-): Promise<NativeUsdPricePoint[]> {
-    return fetchAllRows(
-        client,
-        'nativeUsdPriceSnapshot',
-        { chainId },
-        SNAPSHOT_POINT_FIELDS,
-        'orderBy: "timestamp" orderDirection: "asc"'
-    )
 }
 
 function priceFromSqrtPriceX96(sqrtPriceX96: bigint, dec0: number, dec1: number): number {

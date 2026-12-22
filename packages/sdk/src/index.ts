@@ -27,7 +27,6 @@ export {
     fetchV3Pools,
     fetchV3Tokens,
     fetchNativeUsdPrice,
-    fetchNativeUsdPriceSnapshots,
     fetchPoolMetrics,
 } from './ponder/queries/pools.js'
 export { fetchUserPositions, fetchPositionsByTokenIds } from './ponder/queries/positions.js'
