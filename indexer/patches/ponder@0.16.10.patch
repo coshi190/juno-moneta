@@ -126,3 +126,55 @@ index 9bb1d0ba22505a347078fa9ecca2110f7c93395d..05a131d9df9193b91d8cb165347e8d48
    }
  }
  
+diff --git a/dist/esm/runtime/historical.js b/dist/esm/runtime/historical.js
+index 0000000000000000000000000000000000000000..1111111111111111111111111111111111111111 100644
+--- a/dist/esm/runtime/historical.js
++++ b/dist/esm/runtime/historical.js
+@@ -676,7 +676,8 @@
+             : params.syncProgress.end;
+     // Estimate optimal range (blocks) to sync at a time, eventually to be used to
+     // determine `interval` passed to `historicalSync.sync()`.
+-    let estimateRange = 25;
++    const minEstimateRange = params.common.options.command === "dev" ? 25 : 5000;
++    let estimateRange = minEstimateRange;
+     // Handle two special cases:
+     // 1. `syncProgress.start` > `syncProgress.finalized`
+     // 2. `cached` is defined
+@@ -835,9 +836,9 @@
+             estimateRange = estimate({
+                 from: interval[0],
+                 to: interval[1],
+-                target: params.common.options.command === "dev" ? 2000 : 10000,
++                target: params.common.options.command === "dev" ? 2000 : 30000,
+                 result: duration,
+-                min: 25,
++                min: minEstimateRange,
+                 max: 100000,
+                 prev: estimateRange,
+                 maxIncrease: 1.5,
+diff --git a/src/runtime/historical.ts b/src/runtime/historical.ts
+index 0000000000000000000000000000000000000000..1111111111111111111111111111111111111111 100644
+--- a/src/runtime/historical.ts
++++ b/src/runtime/historical.ts
+@@ -1119,7 +1119,8 @@
+ 
+   // Estimate optimal range (blocks) to sync at a time, eventually to be used to
+   // determine `interval` passed to `historicalSync.sync()`.
+-  let estimateRange = 25;
++  const minEstimateRange = params.common.options.command === "dev" ? 25 : 5_000;
++  let estimateRange = minEstimateRange;
+ 
+   // Handle two special cases:
+   // 1. `syncProgress.start` > `syncProgress.finalized`
+@@ -1340,9 +1341,9 @@
+       estimateRange = estimate({
+         from: interval[0],
+         to: interval[1],
+-        target: params.common.options.command === "dev" ? 2_000 : 10_000,
++        target: params.common.options.command === "dev" ? 2_000 : 30_000,
+         result: duration,
+-        min: 25,
++        min: minEstimateRange,
+         max: 100_000,
+         prev: estimateRange,
+         maxIncrease: 1.5,
