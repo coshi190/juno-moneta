@@ -13,7 +13,6 @@ export const DURIANFUN_FACTORY_ABI = [
             { name: 'graduationTarget', type: 'uint8', indexed: false },
         ],
     },
-
     {
         type: 'function',
         name: 'createToken',
@@ -29,7 +28,52 @@ export const DURIANFUN_FACTORY_ABI = [
     },
 ] as const
 
-export const DURIANFUN_MARKET_ABI = [
+export const DURIANFUN_V4_FACTORY_ABI = [
+    {
+        type: 'event',
+        name: 'TokenCreated',
+        inputs: [
+            { name: 'token', type: 'address', indexed: true },
+            { name: 'market', type: 'address', indexed: true },
+            { name: 'creator', type: 'address', indexed: true },
+            { name: 'name', type: 'string', indexed: false },
+            { name: 'symbol', type: 'string', indexed: false },
+            { name: 'totalSupply', type: 'uint256', indexed: false },
+            { name: 'timestamp', type: 'uint256', indexed: false },
+        ],
+    },
+    {
+        type: 'function',
+        name: 'createToken',
+        stateMutability: 'payable',
+        inputs: [
+            { name: 'tokenName', type: 'string' },
+            { name: 'tokenSymbol', type: 'string' },
+            { name: 'imageUrl', type: 'string' },
+        ],
+        outputs: [{ type: 'address' }, { type: 'address' }],
+    },
+    {
+        type: 'function',
+        name: 'createToken',
+        stateMutability: 'payable',
+        inputs: [
+            { name: 'tokenName', type: 'string' },
+            { name: 'tokenSymbol', type: 'string' },
+            { name: 'imageUrl', type: 'string' },
+            { name: 'referrer', type: 'address' },
+        ],
+        outputs: [{ type: 'address' }, { type: 'address' }],
+    },
+] as const
+
+export const DURIANFUN_CREATE_TOKEN_ABI = [
+    DURIANFUN_FACTORY_ABI[1],
+    DURIANFUN_V4_FACTORY_ABI[1],
+    DURIANFUN_V4_FACTORY_ABI[2],
+] as const
+
+const DURIANFUN_MARKET_SWAP_EVENTS = [
     {
         type: 'event',
         name: 'TokensBought',
@@ -54,6 +98,10 @@ export const DURIANFUN_MARKET_ABI = [
             { name: 'priceAfter', type: 'uint256', indexed: false },
         ],
     },
+] as const
+
+export const DURIANFUN_MARKET_ABI = [
+    ...DURIANFUN_MARKET_SWAP_EVENTS,
     {
         type: 'event',
         name: 'Graduated',
@@ -65,6 +113,22 @@ export const DURIANFUN_MARKET_ABI = [
             { name: 'arg4', type: 'uint256', indexed: false },
             { name: 'arg5', type: 'uint256', indexed: false },
             { name: 'graduationTarget', type: 'uint8', indexed: false },
+        ],
+    },
+] as const
+
+export const DURIANFUN_V4_MARKET_ABI = [
+    ...DURIANFUN_MARKET_SWAP_EVENTS,
+    {
+        type: 'event',
+        name: 'Graduated',
+        inputs: [
+            { name: 'market', type: 'address', indexed: true },
+            { name: 'token', type: 'address', indexed: true },
+            { name: 'ammPool', type: 'address', indexed: true },
+            { name: 'kubRaised', type: 'uint256', indexed: false },
+            { name: 'treasuryFee', type: 'uint256', indexed: false },
+            { name: 'creatorReward', type: 'uint256', indexed: false },
         ],
     },
 ] as const

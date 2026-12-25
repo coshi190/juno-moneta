@@ -1,6 +1,11 @@
 import type { Abi, Address } from 'viem'
 import { getAbi } from '@coshi190/juno-moneta-sdk'
-import { DURIANFUN_FACTORY_ABI, DURIANFUN_MARKET_ABI } from './abis/durianfun.js'
+import {
+    DURIANFUN_FACTORY_ABI,
+    DURIANFUN_MARKET_ABI,
+    DURIANFUN_V4_FACTORY_ABI,
+    DURIANFUN_V4_MARKET_ABI,
+} from './abis/durianfun.js'
 import tokens from '../tokens.json'
 import launchpadDeployments from '../launchpads.json'
 import externalPools from '../external-pools.json'
@@ -97,6 +102,7 @@ interface CreationEvent {
 }
 
 interface LaunchpadSpec {
+    launchpadId?: string
     abi: Abi
     marketAbi?: Abi
     creationEvent: CreationEvent
@@ -125,6 +131,12 @@ const JUNOSWAP_V1_SPEC: LaunchpadSpec = {
     curve: { virtualReserve: 3400n * 10n ** 18n, totalSupply: TOTAL_SUPPLY, pumpFeeBps: 100n },
 }
 
+const DURIANFUN_CURVE: CurveParams = {
+    virtualReserve: DURIANFUN_VIRTUAL_RESERVE,
+    totalSupply: TOTAL_SUPPLY,
+    pumpFeeBps: 0n,
+}
+
 const SPECS: Record<string, LaunchpadSpec> = {
     junoswap: JUNOSWAP_V1_SPEC,
     'junoswap-v1_1': JUNOSWAP_V1_SPEC,
@@ -132,11 +144,14 @@ const SPECS: Record<string, LaunchpadSpec> = {
         abi: DURIANFUN_FACTORY_ABI,
         marketAbi: DURIANFUN_MARKET_ABI,
         creationEvent: { name: 'TokenCreated', tokenParam: 'token', marketParam: 'market' },
-        curve: {
-            virtualReserve: DURIANFUN_VIRTUAL_RESERVE,
-            totalSupply: TOTAL_SUPPLY,
-            pumpFeeBps: 0n,
-        },
+        curve: DURIANFUN_CURVE,
+    },
+    'durianfun-v4': {
+        launchpadId: 'durianfun',
+        abi: DURIANFUN_V4_FACTORY_ABI,
+        marketAbi: DURIANFUN_V4_MARKET_ABI,
+        creationEvent: { name: 'TokenCreated', tokenParam: 'token', marketParam: 'market' },
+        curve: DURIANFUN_CURVE,
     },
 }
 
@@ -148,20 +163,27 @@ const pascal = (s: string) =>
 
 const LAUNCHPADS: Launchpad[] = Object.entries(
     launchpadDeployments as Record<string, Record<string, Deployment>>
-).flatMap(([launchpadId, byChainSlug]) =>
+).flatMap(([key, byChainSlug]) =>
     Object.entries(byChainSlug).map(([chainSlug, deployment]) => {
-        const where = `launchpads.json: "${launchpadId}" on "${chainSlug}"`
-        const spec = SPECS[launchpadId]
+        const where = `launchpads.json: "${key}" on "${chainSlug}"`
+        const spec = SPECS[key]
         if (!spec) throw new Error(`${where}: no launchpad spec registered`)
         const chainId = chainIdOf(chainSlug, where)
-        const suffix = pascal(launchpadId) + pascal(chainSlug)
+        const suffix = pascal(key) + pascal(chainSlug)
         const contracts: Launchpad['contracts'] = {
             curve: `Curve${suffix}`,
             token: `LaunchToken${suffix}`,
         }
         if (spec.marketAbi) contracts.market = `Market${suffix}`
         if (deployment.feeCollector) contracts.feeCollector = `FeeCollector${suffix}`
-        return { launchpadId, chainId, chainSlug, ...deployment, ...spec, contracts }
+        return {
+            ...deployment,
+            ...spec,
+            launchpadId: spec.launchpadId ?? key,
+            chainId,
+            chainSlug,
+            contracts,
+        }
     })
 )
 

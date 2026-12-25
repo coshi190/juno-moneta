@@ -1,6 +1,6 @@
 import { decodeFunctionData } from 'viem'
 import schema from 'ponder:schema'
-import { DURIANFUN_FACTORY_ABI } from '../abis/durianfun.js'
+import { DURIANFUN_CREATE_TOKEN_ABI } from '../abis/durianfun.js'
 import { DURIANFUN_VIRTUAL_RESERVE } from '../registry.js'
 import type { LaunchpadAdapter, NormalizedSwap } from './index.js'
 
@@ -56,7 +56,7 @@ export const durianfunAdapter: LaunchpadAdapter = {
         let logo = ''
         try {
             const { args } = decodeFunctionData({
-                abi: DURIANFUN_FACTORY_ABI,
+                abi: DURIANFUN_CREATE_TOKEN_ABI,
                 data: event.transaction.input,
             })
             if (args) logo = (args[2] as string) ?? ''
