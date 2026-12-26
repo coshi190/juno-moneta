@@ -1,7 +1,7 @@
 import { ponder } from 'ponder:registry'
 import schema from 'ponder:schema'
 import { formatEther, parseEther, zeroAddress } from 'viem'
-import { readTrackingTag } from '@coshi190/juno-moneta-sdk'
+import { readTrackingTag } from './tracking.js'
 import { readERC20Metadata } from './v3-pools.js'
 import { applyPnlTransfer, recordUserSwap } from './user-pnl.js'
 import { foldTokenCandle } from './candles.js'

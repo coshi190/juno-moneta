@@ -10,7 +10,6 @@
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
-        "@coshi190/juno-moneta-sdk": "file:../packages/sdk",
         "ponder": "^0.16.6",
         "viem": "^2.25.0"
     },

@@ -339,6 +339,7 @@ export const userStat = onchainTable('user_stat', (t) => ({
     junoVolumeNative: t.doublePrecision().notNull().default(0),
     externalVolumeNative: t.doublePrecision().notNull().default(0),
     volumeUsd: t.doublePrecision().notNull().default(0),
+    points: t.integer().notNull().default(0),
     tradeCount: t.integer().notNull().default(0),
     buyCount: t.integer().notNull().default(0),
     sellCount: t.integer().notNull().default(0),

@@ -1,6 +1,6 @@
 {
     "name": "@coshi190/juno-moneta-sdk",
-    "version": "0.62.0",
+    "version": "0.63.0",
     "description": "Chain-facing primitives",
     "license": "MIT",
     "repository": {
@@ -22,7 +22,7 @@
     ],
     "sideEffects": false,
     "scripts": {
-        "build": "rm -rf dist && tsc -p tsconfig.build.json",
+        "build": "rm -rf dist && tsc",
         "clean": "rm -rf dist *.tsbuildinfo",
         "typecheck": "tsc --noEmit",
         "prepublishOnly": "bun run build"

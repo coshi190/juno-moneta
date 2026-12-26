@@ -2,7 +2,8 @@ import { ponder } from 'ponder:registry'
 import schema from 'ponder:schema'
 import { formatEther } from 'viem'
 import { foldTokenCandle } from './candles.js'
-import { getAbi, readTrackingTag } from '@coshi190/juno-moneta-sdk'
+import { ERC20_ABI } from './abis/erc20.js'
+import { readTrackingTag } from './tracking.js'
 import { getChains, getStablecoins, getWrappedNativeAddress } from './registry.js'
 import { abs, countsTowardStats, parseV3Swap } from './parse-swaps.js'
 import {
@@ -26,7 +27,7 @@ export async function readERC20Metadata(
 ): Promise<{ name: string; symbol: string; decimals: number }> {
     const read = (functionName: string, retryEmptyResponse: boolean) =>
         client.readContract({
-            abi: getAbi('erc20'),
+            abi: ERC20_ABI,
             functionName,
             address: address as `0x${string}`,
             cache: 'immutable',

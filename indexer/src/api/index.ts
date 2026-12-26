@@ -3,7 +3,7 @@ import schema from 'ponder:schema'
 import { graphql, eq, and, gte, inArray, type AnyPgColumn } from 'ponder'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { computePoints } from '@coshi190/juno-moneta-sdk'
+import { computePoints } from '../points.js'
 import { computePnl } from '../pnl.js'
 import { getWrappedNativeAddress } from '../registry.js'
 import {
@@ -241,7 +241,7 @@ app.get('/leaderboard', async (c) => {
             junoVolumeNative: s.junoVolumeNative,
             externalVolumeNative: s.externalVolumeNative,
             volumeUsd: s.volumeUsd,
-            points: computePoints(s),
+            points: s.points,
             tradeCount: s.tradeCount,
             buyCount: s.buyCount,
             sellCount: s.sellCount,

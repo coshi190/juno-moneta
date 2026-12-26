@@ -1,6 +1,7 @@
 import { ponder } from 'ponder:registry'
 import schema from 'ponder:schema'
-import { getAbi, getDexes } from '@coshi190/juno-moneta-sdk'
+import { NONFUNGIBLE_POSITION_MANAGER_ABI } from './abis/nonfungible-position-manager.js'
+import { getDexes } from './registry.js'
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 
@@ -28,7 +29,7 @@ async function readPosition(
     if (!manager) return null
     try {
         const pos = (await client.readContract({
-            abi: getAbi('positionManager'),
+            abi: NONFUNGIBLE_POSITION_MANAGER_ABI,
             functionName: 'positions',
             address: manager,
             args: [tokenId],

@@ -1,14 +1,15 @@
 import type { Abi, Address } from 'viem'
-import { getAbi } from '@coshi190/juno-moneta-sdk'
+import { BONDING_CURVE_JUNOSWAP_V1_ABI } from './abis/bc-juno-v1.js'
 import {
     DURIANFUN_FACTORY_ABI,
     DURIANFUN_MARKET_ABI,
     DURIANFUN_V4_FACTORY_ABI,
     DURIANFUN_V4_MARKET_ABI,
 } from './abis/durianfun.js'
-import tokens from '../tokens.json'
-import launchpadDeployments from '../launchpads.json'
-import externalPools from '../external-pools.json'
+import dexes from '../config/dexes.json'
+import tokens from '../config/tokens.json'
+import launchpadDeployments from '../config/launchpads.json'
+import externalPools from '../config/external-pools.json'
 
 const CHAIN_IDS = {
     kubTestnet: 25925,
@@ -42,6 +43,32 @@ export function getWrappedNativeAddress(chainId: number): Address | undefined {
 
 export function getStablecoins(chainId: number): ReadonlySet<string> | undefined {
     return STABLECOIN_ADDRESSES[chainId]
+}
+
+export interface DexConfig {
+    dexId: string
+    protocol: 'v2' | 'v3'
+    factory: Address
+    positionManager?: Address
+    staker?: Address
+}
+
+const DEXES_BY_CHAIN: Record<number, DexConfig[]> = {}
+for (const [dexId, byChain] of Object.entries(dexes)) {
+    for (const [chainSlug, byProtocol] of Object.entries(byChain)) {
+        const chainId = chainIdOf(chainSlug, 'dexes.json')
+        for (const [protocol, config] of Object.entries(byProtocol)) {
+            ;(DEXES_BY_CHAIN[chainId] ??= []).push({
+                ...(config as Omit<DexConfig, 'dexId' | 'protocol'>),
+                dexId,
+                protocol: protocol as 'v2' | 'v3',
+            })
+        }
+    }
+}
+
+export function getDexes(chainId: number, protocol: 'v2' | 'v3'): DexConfig[] {
+    return (DEXES_BY_CHAIN[chainId] ?? []).filter((d) => d.protocol === protocol)
 }
 
 export const V2_DEX_CHAIN = {
@@ -126,7 +153,7 @@ const TOTAL_SUPPLY = 1_000_000_000n * 10n ** 18n
 export const DURIANFUN_VIRTUAL_RESERVE = 1_523_821_243_257_000_000_000n
 
 const JUNOSWAP_V1_SPEC: LaunchpadSpec = {
-    abi: getAbi('bondingCurveV1'),
+    abi: BONDING_CURVE_JUNOSWAP_V1_ABI,
     creationEvent: { name: 'Creation', tokenParam: 'tokenAddr' },
     curve: { virtualReserve: 3400n * 10n ** 18n, totalSupply: TOTAL_SUPPLY, pumpFeeBps: 100n },
 }

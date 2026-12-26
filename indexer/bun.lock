@@ -5,7 +5,6 @@
     "": {
       "name": "juno-moneta-indexer",
       "dependencies": {
-        "@coshi190/juno-moneta-sdk": "file:../packages/sdk",
         "ponder": "^0.16.6",
         "viem": "^2.25.0",
       },
@@ -29,8 +28,6 @@
     "@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@7.29.7", "", {}, "sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg=="],
 
     "@commander-js/extra-typings": ["@commander-js/extra-typings@12.1.0", "", { "peerDependencies": { "commander": "~12.1.0" } }, "sha512-wf/lwQvWAA0goIghcb91dQYpkLBcyhOhQNqG/VgWhnKzgt+UOMvra7EX/2fv70arm5RW+PUHoQHHDa6/p77Eqg=="],
-
-    "@coshi190/juno-moneta-sdk": ["@coshi190/juno-moneta-sdk@file:../packages/sdk", { "devDependencies": { "typescript": "^5.8.0", "viem": "^2.25.0" }, "peerDependencies": { "viem": "^2.25.0" } }],
 
     "@electric-sql/pglite": ["@electric-sql/pglite@0.2.13", "", {}, "sha512-YRY806NnScVqa21/1L1vaysSQ+0/cAva50z7vlwzaGiBOTS9JhdzIRHN0KfgMhobFAphbznZJ7urMso4RtMBIQ=="],
 

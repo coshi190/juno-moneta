@@ -2,6 +2,7 @@ import schema from 'ponder:schema'
 import { formatEther } from 'viem'
 import { getStablecoins } from './registry.js'
 import { isJunoswapProtocol } from './parse-swaps.js'
+import { computePoints } from './points.js'
 import { EMPTY_FOLD, foldSwap, type PnlFold } from './pnl.js'
 import { sanitizeUsdPrice, MAX_NATIVE_USD_PRICE, MAX_TOKEN_USD_PRICE } from './price-history.js'
 
@@ -132,21 +133,30 @@ export async function recordUserSwap(
             junoVolumeNative,
             externalVolumeNative,
             volumeUsd,
+            points: computePoints({ junoVolumeNative, externalVolumeNative }),
             tradeCount: 1,
             buyCount,
             sellCount,
             updatedAt: timestamp,
         })
-        .onConflictDoUpdate((s: any) => ({
-            volumeNative: s.volumeNative + volumeNative,
-            junoVolumeNative: s.junoVolumeNative + junoVolumeNative,
-            externalVolumeNative: s.externalVolumeNative + externalVolumeNative,
-            volumeUsd: s.volumeUsd + volumeUsd,
-            tradeCount: s.tradeCount + 1,
-            buyCount: s.buyCount + buyCount,
-            sellCount: s.sellCount + sellCount,
-            updatedAt: timestamp,
-        }))
+        .onConflictDoUpdate((s: any) => {
+            const nextJuno = s.junoVolumeNative + junoVolumeNative
+            const nextExternal = s.externalVolumeNative + externalVolumeNative
+            return {
+                volumeNative: s.volumeNative + volumeNative,
+                junoVolumeNative: nextJuno,
+                externalVolumeNative: nextExternal,
+                volumeUsd: s.volumeUsd + volumeUsd,
+                points: computePoints({
+                    junoVolumeNative: nextJuno,
+                    externalVolumeNative: nextExternal,
+                }),
+                tradeCount: s.tradeCount + 1,
+                buyCount: s.buyCount + buyCount,
+                sellCount: s.sellCount + sellCount,
+                updatedAt: timestamp,
+            }
+        })
 
     if (getStablecoins(chainId)?.has(t)) return
 

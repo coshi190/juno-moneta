@@ -150,6 +150,7 @@ export interface UserStat {
     junoVolumeNative: number
     externalVolumeNative: number
     volumeUsd: number
+    points: number
     tradeCount: number
     buyCount: number
     sellCount: number

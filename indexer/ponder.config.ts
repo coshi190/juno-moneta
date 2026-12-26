@@ -1,10 +1,15 @@
 import { createConfig, factory } from 'ponder'
-import { getAbi, getDexes } from '@coshi190/juno-moneta-sdk'
-import { getChains, getLaunchpads, getSeedPoolAddresses } from './src/registry.js'
+import { getChains, getDexes, getLaunchpads, getSeedPoolAddresses } from './src/registry.js'
+import { AGG_ROUTER_JUNOSWAP_ABI } from './src/abis/agg-router-junoswap.js'
+import { ERC20_ABI } from './src/abis/erc20.js'
+import { NONFUNGIBLE_POSITION_MANAGER_ABI } from './src/abis/nonfungible-position-manager.js'
+import { V2_FACTORY_ABI } from './src/abis/v2-factory.js'
+import { V3_FACTORY_ABI } from './src/abis/v3-factory.js'
+import { V3_POOL_ABI } from './src/abis/v3-pool.js'
 import { V3_STAKER_ABI } from './src/abis/v3-staker.js'
 import { V2_PAIR_ABI } from './src/abis/v2-pair.js'
 import { FEE_COLLECTOR_ABI } from './src/abis/fee-collector.js'
-import aggRouter from './agg-router.json'
+import aggRouter from './config/agg-router.json'
 
 const CHAINS = getChains()
 
@@ -50,8 +55,8 @@ const abiEvent = <TAbi extends readonly { type: string; name?: string }[], TName
     return event
 }
 
-const PAIR_CREATED_EVENT = abiEvent(getAbi('v2Factory'), 'PairCreated')
-const V3_POOL_CREATED_EVENT = abiEvent(getAbi('v3Factory'), 'PoolCreated')
+const PAIR_CREATED_EVENT = abiEvent(V2_FACTORY_ABI, 'PairCreated')
+const V3_POOL_CREATED_EVENT = abiEvent(V3_FACTORY_ABI, 'PoolCreated')
 const AGG_ROUTER_BITKUB = {
     address: aggRouter.bitkub.address as `0x${string}`,
     startBlock: aggRouter.bitkub.startBlock,
@@ -65,7 +70,7 @@ for (const launchpad of getLaunchpads()) {
 
     launchpadContracts[contracts.curve] = { abi, chain, address, startBlock }
     launchpadContracts[contracts.token] = {
-        abi: getAbi('erc20'),
+        abi: ERC20_ABI,
         chain,
         address: factory({ address, event: created, parameter: creationEvent.tokenParam }),
         startBlock,
@@ -122,13 +127,13 @@ export default createConfig({
     contracts: {
         ...launchpadContracts,
         V3Factory: {
-            abi: getAbi('v3Factory'),
+            abi: V3_FACTORY_ABI,
             chain: 'kubTestnet',
             address: v3Factory(CHAINS.kubTestnet, 'junoswap'),
             startBlock: V3_TESTNET_START,
         },
         V3Pool: {
-            abi: getAbi('v3Pool'),
+            abi: V3_POOL_ABI,
             chain: 'kubTestnet',
             address: factory({
                 address: v3Factory(CHAINS.kubTestnet, 'junoswap'),
@@ -138,13 +143,13 @@ export default createConfig({
             startBlock: V3_TESTNET_START,
         },
         V3FactoryBitkub: {
-            abi: getAbi('v3Factory'),
+            abi: V3_FACTORY_ABI,
             chain: 'bitkub',
             address: v3Factory(CHAINS.bitkub, 'junoswap'),
             startBlock: V3_BITKUB_START,
         },
         V3PoolBitkub: {
-            abi: getAbi('v3Pool'),
+            abi: V3_POOL_ABI,
             chain: 'bitkub',
             address: factory({
                 address: v3Factory(CHAINS.bitkub, 'junoswap'),
@@ -154,13 +159,13 @@ export default createConfig({
             startBlock: V3_BITKUB_START,
         },
         V3FactoryJbc: {
-            abi: getAbi('v3Factory'),
+            abi: V3_FACTORY_ABI,
             chain: 'jbc',
             address: v3Factory(CHAINS.jbc, 'junoswap'),
             startBlock: V3_JBC_START,
         },
         V3PoolJbc: {
-            abi: getAbi('v3Pool'),
+            abi: V3_POOL_ABI,
             chain: 'jbc',
             address: factory({
                 address: v3Factory(CHAINS.jbc, 'junoswap'),
@@ -170,19 +175,19 @@ export default createConfig({
             startBlock: V3_JBC_START,
         },
         NftPositionManager: {
-            abi: getAbi('positionManager'),
+            abi: NONFUNGIBLE_POSITION_MANAGER_ABI,
             chain: 'kubTestnet',
             address: v3PositionManager(CHAINS.kubTestnet, 'junoswap'),
             startBlock: V3_TESTNET_START,
         },
         NftPositionManagerBitkub: {
-            abi: getAbi('positionManager'),
+            abi: NONFUNGIBLE_POSITION_MANAGER_ABI,
             chain: 'bitkub',
             address: v3PositionManager(CHAINS.bitkub, 'junoswap'),
             startBlock: V3_BITKUB_START,
         },
         NftPositionManagerJbc: {
-            abi: getAbi('positionManager'),
+            abi: NONFUNGIBLE_POSITION_MANAGER_ABI,
             chain: 'jbc',
             address: v3PositionManager(CHAINS.jbc, 'junoswap'),
             startBlock: V3_JBC_START,
@@ -206,7 +211,7 @@ export default createConfig({
             startBlock: V3_STAKER_JBC_START,
         },
         JibswapFactory: {
-            abi: getAbi('v2Factory'),
+            abi: V2_FACTORY_ABI,
             chain: 'jbc',
             address: v2Factory(CHAINS.jbc, 'jibswap'),
             startBlock: JBC_SWAP_START,
@@ -228,7 +233,7 @@ export default createConfig({
             startBlock: JBC_SWAP_START,
         },
         UdonswapFactory: {
-            abi: getAbi('v2Factory'),
+            abi: V2_FACTORY_ABI,
             chain: 'bitkub',
             address: v2Factory(CHAINS.bitkub, 'udonswap'),
             startBlock: BITKUB_SWAP_START,
@@ -250,7 +255,7 @@ export default createConfig({
             startBlock: BITKUB_SWAP_START,
         },
         PonderFactory: {
-            abi: getAbi('v2Factory'),
+            abi: V2_FACTORY_ABI,
             chain: 'bitkub',
             address: v2Factory(CHAINS.bitkub, 'ponder'),
             startBlock: BITKUB_SWAP_START,
@@ -272,7 +277,7 @@ export default createConfig({
             startBlock: BITKUB_SWAP_START,
         },
         DiamonFactory: {
-            abi: getAbi('v2Factory'),
+            abi: V2_FACTORY_ABI,
             chain: 'bitkub',
             address: v2Factory(CHAINS.bitkub, 'diamon'),
             startBlock: BITKUB_SWAP_START,
@@ -294,19 +299,19 @@ export default createConfig({
             startBlock: BITKUB_SWAP_START,
         },
         KublerxV3Factory: {
-            abi: getAbi('v3Factory'),
+            abi: V3_FACTORY_ABI,
             chain: 'bitkub',
             address: v3Factory(CHAINS.bitkub, 'kublerx'),
             startBlock: BITKUB_SWAP_START,
         },
         KublerxV3PoolSeeded: {
-            abi: getAbi('v3Pool'),
+            abi: V3_POOL_ABI,
             chain: 'bitkub',
             address: getSeedPoolAddresses('kublerx'),
             startBlock: BITKUB_SWAP_START,
         },
         KublerxV3Pool: {
-            abi: getAbi('v3Pool'),
+            abi: V3_POOL_ABI,
             chain: 'bitkub',
             address: factory({
                 address: v3Factory(CHAINS.bitkub, 'kublerx'),
@@ -316,7 +321,7 @@ export default createConfig({
             startBlock: BITKUB_SWAP_START,
         },
         AggRouterJunoswap: {
-            abi: getAbi('aggRouter'),
+            abi: AGG_ROUTER_JUNOSWAP_ABI,
             chain: 'bitkub',
             address: AGG_ROUTER_BITKUB.address,
             startBlock: AGG_ROUTER_BITKUB.startBlock,

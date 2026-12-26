@@ -1,6 +1,6 @@
 import { ponder } from 'ponder:registry'
 import schema from 'ponder:schema'
-import { readTrackingTag } from '@coshi190/juno-moneta-sdk'
+import { readTrackingTag } from './tracking.js'
 import { getChains, getSeedV3Pool } from './registry.js'
 import { upsertToken, recordV3SwapEvent, refreshV3TokenPrice } from './v3-pools.js'
 
