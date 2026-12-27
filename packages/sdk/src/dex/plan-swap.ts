@@ -1,7 +1,7 @@
 import {
+    concat,
     encodeAbiParameters,
     encodeFunctionData,
-    concat,
     pad,
     toHex,
     type Abi,
@@ -12,10 +12,9 @@ import { AGG_ROUTER_JUNOSWAP_ABI } from '../abis/agg-router-junoswap.js'
 import { V2_ROUTER_ABI } from '../abis/v2-router.js'
 import { V3_SWAP_ROUTER_ABI } from '../abis/v3-swap-router.js'
 import { WETH9_ABI } from '../abis/weth9.js'
-import { getAggRouterDeployment } from '../configs/deployments.js'
-import { findDex, type Protocol, type DEXType } from '../configs/dex.js'
-import { appendTrackingTag, DEFAULT_REFERRER } from '../rewards/tracking.js'
 import { getWrappedNativeAddress } from '../configs/chains.js'
+import { getAggRouterDeployment } from '../configs/deployments.js'
+import { findDex, type DEXType, type Protocol } from '../configs/dex.js'
 import type { AggregatePlan } from './aggregate-plan.js'
 import * as native from './native.js'
 
@@ -35,8 +34,6 @@ export interface SwapPlan {
     taggable: boolean
     data: Hex
 }
-
-type PlannedCall = Omit<SwapPlan, 'data'>
 
 interface SwapInputBase {
     chainId: number
@@ -68,23 +65,8 @@ export type PlanSwapInput = DirectSwapInput | AggregateSwapInput
 export class SwapPlanError extends Error {}
 
 const ADDRESS_THIS: Address = '0x0000000000000000000000000000000000000002'
-
-interface V3ExactInputSingleParams {
-    tokenIn: Address
-    tokenOut: Address
-    fee: number
-    recipient: Address
-    amountIn: bigint
-    amountOutMinimum: bigint
-    sqrtPriceLimitX96: bigint
-}
-
-interface V3ExactInputParams {
-    path: Hex
-    recipient: Address
-    amountIn: bigint
-    amountOutMinimum: bigint
-}
+const JUNOSWAP_CALLDATA_MARKER = '0x6a756e6f' as const
+const DEFAULT_REFERRER: Address = '0x0000000000000000000000000000000000000000'
 
 export function encodeV3Path(tokens: Address[], fees: number[]): Hex {
     if (tokens.length < 2) throw new Error('Path must have at least 2 tokens')
@@ -95,7 +77,6 @@ export function encodeV3Path(tokens: Address[], fees: number[]): Hex {
         const token = tokens[i]
         if (!token) throw new Error(`Token at index ${i} is undefined`)
         parts.push(token.toLowerCase() as Hex)
-
         if (i < fees.length) {
             const fee = fees[i]
             if (fee === undefined) throw new Error(`Fee at index ${i} is undefined`)
@@ -105,235 +86,161 @@ export function encodeV3Path(tokens: Address[], fees: number[]): Hex {
     return concat(parts)
 }
 
-function encodeExactInputSingle(params: V3ExactInputSingleParams): Hex {
-    return encodeFunctionData({
-        abi: V3_SWAP_ROUTER_ABI,
-        functionName: 'exactInputSingle',
-        args: [params],
-    })
-}
-
-function encodeExactInput(params: V3ExactInputParams): Hex {
-    return encodeFunctionData({
-        abi: V3_SWAP_ROUTER_ABI,
-        functionName: 'exactInput',
-        args: [params],
-    })
-}
-
-function encodeUnwrapWETH9(amountMinimum: bigint, recipient: Address): Hex {
-    return encodeFunctionData({
-        abi: V3_SWAP_ROUTER_ABI,
-        functionName: 'unwrapWETH9',
-        args: [amountMinimum, recipient],
-    })
-}
-
 export function planSwap(input: PlanSwapInput): SwapPlan {
-    const plan = buildPlan(input)
-    const data = encodeFunctionData({
-        abi: plan.call.abi,
-        functionName: plan.call.functionName,
-        args: plan.call.args,
+    const wrapOp = input.aggregate
+        ? null
+        : native.getWrapOperation(input.tokenIn, input.tokenOut, input.chainId)
+    const kind: SwapKind = wrapOp ?? 'swap'
+    const taggable = !wrapOp
+    const call = wrapOp
+        ? buildWrapCall(wrapOp, input.chainId, input.amountIn)
+        : input.aggregate
+          ? buildAggregateCall(input)
+          : input.protocol === 'v2'
+            ? buildV2Call(input)
+            : buildV3Call(input)
+
+    const encoded = encodeFunctionData({
+        abi: call.abi,
+        functionName: call.functionName,
+        args: call.args,
     })
-    return {
-        ...plan,
-        data: plan.taggable ? appendTrackingTag(data, input.referrer ?? null) : data,
-    }
+    const data = taggable
+        ? concat([encoded, JUNOSWAP_CALLDATA_MARKER, input.referrer ?? DEFAULT_REFERRER])
+        : encoded
+
+    return { kind, call, taggable, data }
 }
 
-function buildPlan(input: PlanSwapInput): PlannedCall {
-    if (input.aggregate) return planAggregateSwap(input)
-
-    const wrapOperation = native.getWrapOperation(input.tokenIn, input.tokenOut, input.chainId)
-    if (wrapOperation) return planWrap(wrapOperation, input.chainId, input.amountIn)
-
-    return input.protocol === 'v2' ? planV2Swap(input) : planV3Swap(input)
+function shouldUnwrap(chainId: number, tokenOut: Address, force = false): boolean {
+    return native.isNativeToken(tokenOut) && (force || !native.shouldSkipUnwrap(chainId))
 }
 
-function planWrap(operation: 'wrap' | 'unwrap', chainId: number, amountIn: bigint): PlannedCall {
-    const wrapped = getWrappedNativeAddress(chainId)
-    if (!wrapped) {
-        throw new SwapPlanError(`No wrapped native token configured for chain ${chainId}`)
-    }
-
-    return {
-        kind: operation,
-        taggable: false,
-        call:
-            operation === 'wrap'
-                ? {
-                      address: wrapped,
-                      abi: WETH9_ABI as Abi,
-                      functionName: 'deposit',
-                      args: [],
-                      value: amountIn,
-                  }
-                : {
-                      address: wrapped,
-                      abi: WETH9_ABI as Abi,
-                      functionName: 'withdraw',
-                      args: [amountIn],
-                  },
-    }
-}
-
-function planV2Swap(input: DirectSwapInput): PlannedCall {
-    const { chainId, dexId, tokenIn, tokenOut, amountIn, amountOutMin, recipient, deadline } = input
-
-    const config = findDex(chainId, dexId, 'v2')
+function requireDex<P extends Protocol>(chainId: number, dexId: DEXType | undefined, protocol: P) {
+    const config = findDex(chainId, dexId, protocol)
     if (!config) {
+        const label = protocol.toUpperCase()
         throw new SwapPlanError(
             dexId === undefined
-                ? `No V2 dex on chain ${chainId}`
-                : `No V2 config for dex "${dexId}" on chain ${chainId}`
+                ? `No ${label} dex on chain ${chainId}`
+                : `No ${label} config for dex "${dexId}" on chain ${chainId}`
         )
     }
+    return config
+}
 
+function buildWrapCall(op: 'wrap' | 'unwrap', chainId: number, amountIn: bigint): ContractCall {
+    const address = getWrappedNativeAddress(chainId)
+    if (!address) throw new SwapPlanError(`No wrapped native token configured for chain ${chainId}`)
+    return op === 'wrap'
+        ? { address, abi: WETH9_ABI as Abi, functionName: 'deposit', args: [], value: amountIn }
+        : { address, abi: WETH9_ABI as Abi, functionName: 'withdraw', args: [amountIn] }
+}
+
+function buildV2Call(input: DirectSwapInput): ContractCall {
+    const { chainId, dexId, tokenIn, tokenOut, amountIn, amountOutMin, recipient, deadline } = input
+    const config = requireDex(chainId, dexId, 'v2')
     const path = native.resolveSwapPath(input.path ?? [tokenIn, tokenOut], chainId, config.wnative)
     const nativeIn = native.isNativeToken(tokenIn)
-    const unwrapOut = native.isNativeToken(tokenOut) && !skipsUnwrap(input)
-    const deadlineArg = BigInt(deadline)
-
-    const call = (
-        functionName: string,
-        args: readonly unknown[],
-        value?: bigint
-    ): ContractCall => ({
-        address: config.router,
-        abi: V2_ROUTER_ABI as Abi,
-        functionName,
-        args,
-        value,
-    })
-
-    if (nativeIn) {
-        return {
-            kind: 'swap',
-            taggable: true,
-            call: call(
-                'swapExactETHForTokens',
-                [amountOutMin, path, recipient, deadlineArg],
-                amountIn
-            ),
-        }
-    }
+    const unwrapOut = shouldUnwrap(chainId, tokenOut, input.forceUnwrapNative)
+    const tail = [amountOutMin, path, recipient, BigInt(deadline)] as const
 
     return {
-        kind: 'swap',
-        taggable: true,
-        call: call(unwrapOut ? 'swapExactTokensForETH' : 'swapExactTokensForTokens', [
-            amountIn,
-            amountOutMin,
-            path,
-            recipient,
-            deadlineArg,
-        ]),
+        address: config.router,
+        abi: V2_ROUTER_ABI as Abi,
+        functionName: nativeIn
+            ? 'swapExactETHForTokens'
+            : unwrapOut
+              ? 'swapExactTokensForETH'
+              : 'swapExactTokensForTokens',
+        args: nativeIn ? tail : [amountIn, ...tail],
+        value: nativeIn ? amountIn : undefined,
     }
 }
 
-function planV3Swap(input: DirectSwapInput): PlannedCall {
+function buildV3Call(input: DirectSwapInput): ContractCall {
     const { chainId, dexId, tokenIn, tokenOut, amountIn, amountOutMin, recipient } = input
-
-    const config = findDex(chainId, dexId, 'v3')
-    if (!config) {
-        throw new SwapPlanError(
-            dexId === undefined
-                ? `No V3 dex on chain ${chainId}`
-                : `No V3 config for dex "${dexId}" on chain ${chainId}`
-        )
-    }
-
-    const unwrapOut = native.isNativeToken(tokenOut) && !skipsUnwrap(input)
+    const config = requireDex(chainId, dexId, 'v3')
+    const unwrapOut = shouldUnwrap(chainId, tokenOut, input.forceUnwrapNative)
+    const swapRecipient = unwrapOut ? ADDRESS_THIS : recipient
     const value = native.isNativeToken(tokenIn) ? amountIn : undefined
 
-    const swapRecipient = unwrapOut ? ADDRESS_THIS : recipient
-    const base = { address: config.swapRouter, abi: V3_SWAP_ROUTER_ABI as Abi, value }
-
-    const withUnwrap = (swapCalldata: Hex): ContractCall => ({
-        ...base,
-        functionName: 'multicall',
-        args: [[swapCalldata, encodeUnwrapWETH9(amountOutMin, recipient)]],
-    })
-
+    let functionName: string
+    let args: readonly unknown[]
     if (input.path && input.path.length > 2 && input.fees) {
-        const params = {
-            path: encodeV3Path(native.resolveSwapPath(input.path, chainId), input.fees),
-            recipient: swapRecipient,
-            amountIn,
-            amountOutMinimum: amountOutMin,
+        functionName = 'exactInput'
+        args = [
+            {
+                path: encodeV3Path(native.resolveSwapPath(input.path, chainId), input.fees),
+                recipient: swapRecipient,
+                amountIn,
+                amountOutMinimum: amountOutMin,
+            },
+        ]
+    } else {
+        if (input.fee === undefined) {
+            throw new SwapPlanError('V3 single-hop swap requires a fee tier')
         }
-        const call = unwrapOut
-            ? withUnwrap(encodeExactInput(params))
-            : { ...base, functionName: 'exactInput', args: [params] }
-        return { kind: 'swap', taggable: true, call }
+        functionName = 'exactInputSingle'
+        args = [
+            {
+                tokenIn: native.getSwapAddress(tokenIn, chainId),
+                tokenOut: native.getSwapAddress(tokenOut, chainId),
+                fee: input.fee,
+                recipient: swapRecipient,
+                amountIn,
+                amountOutMinimum: amountOutMin,
+                sqrtPriceLimitX96: 0n,
+            },
+        ]
     }
 
-    if (input.fee === undefined) {
-        throw new SwapPlanError('V3 single-hop swap requires a fee tier')
+    const abi = V3_SWAP_ROUTER_ABI as Abi
+    if (unwrapOut) {
+        const swapCall = encodeFunctionData({ abi, functionName, args })
+        const unwrapCall = encodeFunctionData({
+            abi,
+            functionName: 'unwrapWETH9',
+            args: [amountOutMin, recipient],
+        })
+        functionName = 'multicall'
+        args = [[swapCall, unwrapCall]]
     }
 
-    const params = {
-        tokenIn: native.getSwapAddress(tokenIn, chainId),
-        tokenOut: native.getSwapAddress(tokenOut, chainId),
-        fee: input.fee,
-        recipient: swapRecipient,
-        amountIn,
-        amountOutMinimum: amountOutMin,
-        sqrtPriceLimitX96: 0n,
-    }
-    const call = unwrapOut
-        ? withUnwrap(encodeExactInputSingle(params))
-        : { ...base, functionName: 'exactInputSingle', args: [params] }
-    return { kind: 'swap', taggable: true, call }
+    return { address: config.swapRouter, abi, functionName, args, value }
 }
 
-function skipsUnwrap(input: DirectSwapInput): boolean {
-    return !input.forceUnwrapNative && native.shouldSkipUnwrap(input.chainId)
-}
-
-interface EncodedHop {
-    factory: Address
-    swapData: Hex
-}
-
-function encodeHopSwapData(tokenOut: Address, fee?: number): Hex {
-    if (fee === undefined) {
-        return encodeAbiParameters([{ type: 'address' }], [tokenOut])
-    }
-    return encodeAbiParameters([{ type: 'address' }, { type: 'uint24' }], [tokenOut, fee])
-}
-
-function encodeHops(hops: AggregatePlan['legs'][number]['hops']): EncodedHop[] {
-    if (hops.length === 0) throw new SwapPlanError('Aggregate leg has no hops')
-    return hops.map((h, i) => {
-        if (h.tokenIn.toLowerCase() === h.tokenOut.toLowerCase()) {
-            throw new SwapPlanError(`Hop ${i} resolves to the same token`)
-        }
-        const isV3 = h.protocol === 'v3'
-        if (isV3 && h.fee === undefined) throw new SwapPlanError(`V3 hop ${i} requires a fee tier`)
-        return {
-            factory: h.factory,
-            swapData: encodeHopSwapData(h.tokenOut, isV3 ? h.fee : undefined),
-        }
-    })
-}
-
-function planAggregateSwap(input: AggregateSwapInput): PlannedCall {
+function buildAggregateCall(input: AggregateSwapInput): ContractCall {
     const { chainId, tokenIn, tokenOut, amountIn, amountOutMin, recipient, deadline } = input
-    const plan = input.aggregate
-
     const router = getAggRouterDeployment(chainId)?.address
     if (!router) throw new SwapPlanError(`No aggregation router deployed on chain ${chainId}`)
-    if (plan.legs.length === 0) throw new SwapPlanError('Aggregate swap has no legs')
+    if (input.aggregate.legs.length === 0) throw new SwapPlanError('Aggregate swap has no legs')
 
-    const total = plan.legs.reduce((sum, leg) => sum + leg.amountIn, 0n)
+    const total = input.aggregate.legs.reduce((sum, leg) => sum + leg.amountIn, 0n)
     if (total !== amountIn) throw new SwapPlanError(`Legs sum to ${total}, expected ${amountIn}`)
 
-    const legs = plan.legs.map((leg) => ({
-        amountIn: leg.amountIn,
-        hops: encodeHops(leg.hops),
-    }))
+    const legs = input.aggregate.legs.map((leg) => {
+        if (leg.hops.length === 0) throw new SwapPlanError('Aggregate leg has no hops')
+        return {
+            amountIn: leg.amountIn,
+            hops: leg.hops.map((h, i) => {
+                if (h.tokenIn.toLowerCase() === h.tokenOut.toLowerCase()) {
+                    throw new SwapPlanError(`Hop ${i} resolves to the same token`)
+                }
+                if (h.protocol === 'v3' && h.fee === undefined) {
+                    throw new SwapPlanError(`V3 hop ${i} requires a fee tier`)
+                }
+                const swapData =
+                    h.protocol === 'v3'
+                        ? encodeAbiParameters(
+                              [{ type: 'address' }, { type: 'uint24' }],
+                              [h.tokenOut, h.fee!]
+                          )
+                        : encodeAbiParameters([{ type: 'address' }], [h.tokenOut])
+                return { factory: h.factory, swapData }
+            }),
+        }
+    })
 
     const params = {
         tokenIn,
@@ -342,19 +249,15 @@ function planAggregateSwap(input: AggregateSwapInput): PlannedCall {
         minAmountOut: amountOutMin,
         recipient,
         deadline: BigInt(deadline),
-        unwrapOut: native.isNativeToken(tokenOut) && !native.shouldSkipUnwrap(chainId),
+        unwrapOut: shouldUnwrap(chainId, tokenOut),
         referrer: input.referrer ?? DEFAULT_REFERRER,
     }
 
     return {
-        kind: 'swap',
-        taggable: true,
-        call: {
-            address: router,
-            abi: AGG_ROUTER_JUNOSWAP_ABI as Abi,
-            functionName: 'aggregate',
-            args: [params, legs],
-            value: native.isNativeToken(tokenIn) ? amountIn : undefined,
-        },
+        address: router,
+        abi: AGG_ROUTER_JUNOSWAP_ABI as Abi,
+        functionName: 'aggregate',
+        args: [params, legs],
+        value: native.isNativeToken(tokenIn) ? amountIn : undefined,
     }
 }

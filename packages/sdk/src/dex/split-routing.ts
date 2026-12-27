@@ -1,5 +1,5 @@
 import type { Abi, Address } from 'viem'
-import { type Protocol, type DEXType } from '../configs/dex.js'
+import type { DEXType, Protocol } from '../configs/dex.js'
 import { getAggRouterDeployment } from '../configs/deployments.js'
 import { AGG_ROUTER_JUNOSWAP_ABI } from '../abis/agg-router-junoswap.js'
 import { buildQuoteCall } from './quote-call.js'
@@ -23,86 +23,6 @@ export interface SplitAllocation<T extends SplitRouteInput = SplitRouteInput> {
     predictedNetOut: bigint
 }
 
-export interface SplitQuoteGrid<T extends SplitRouteInput = SplitRouteInput> {
-    candidateA: T
-    candidateB: T
-    amountsInA: bigint[]
-    amountsInB: bigint[]
-    grossA: (bigint | null)[]
-    grossB: (bigint | null)[]
-    bestSingleOut: bigint
-    aggFeeBps: number
-}
-
-function selectSplitCandidates<T extends SplitRouteInput>(allRoutes: T[]): [T, T] | null {
-    const bestPerDex = new Map<string, T>()
-    for (const r of allRoutes) {
-        if (r.route.isMultiHop) continue
-        const cur = bestPerDex.get(r.dexId)
-        if (!cur || r.quote.amountOut > cur.quote.amountOut) bestPerDex.set(r.dexId, r)
-    }
-
-    const sorted = [...bestPerDex.values()].sort((a, b) =>
-        b.quote.amountOut > a.quote.amountOut ? 1 : b.quote.amountOut < a.quote.amountOut ? -1 : 0
-    )
-    if (sorted.length < 2) return null
-    return [sorted[0]!, sorted[1]!]
-}
-
-function computeGridAmounts(
-    amountIn: bigint,
-    fractions: number[]
-): { amountsInA: bigint[]; amountsInB: bigint[] } {
-    const amountsInA: bigint[] = []
-    const amountsInB: bigint[] = []
-    for (const f of fractions) {
-        const permille = BigInt(Math.round(f * 1000))
-        const a = (amountIn * permille) / 1000n
-        amountsInA.push(a)
-        amountsInB.push(amountIn - a)
-    }
-    return { amountsInA, amountsInB }
-}
-
-function pickBestSplit<T extends SplitRouteInput>(g: SplitQuoteGrid<T>): SplitAllocation<T> | null {
-    const feeMul = BigInt(10000 - g.aggFeeBps)
-    let best: SplitAllocation<T> | null = null
-
-    for (let i = 0; i < g.amountsInA.length; i++) {
-        const qa = g.grossA[i]
-        const qb = g.grossB[i]
-        if (qa == null || qb == null) continue
-        if (g.amountsInA[i]! <= 0n || g.amountsInB[i]! <= 0n) continue
-
-        const net = ((qa + qb) * feeMul) / 10000n
-        if (net <= g.bestSingleOut) continue
-        if (!best || net > best.predictedNetOut) {
-            best = {
-                routeA: g.candidateA,
-                routeB: g.candidateB,
-                amountInA: g.amountsInA[i]!,
-                amountInB: g.amountsInB[i]!,
-                predictedNetOut: net,
-            }
-        }
-    }
-    return best
-}
-
-export function parseQuoteAmountOut(
-    protocol: Protocol,
-    result: ReadResult | undefined
-): bigint | null {
-    if (!result || result.status !== 'success' || result.result == null) return null
-    if (protocol === 'v3') {
-        const out = (result.result as readonly bigint[])[0]
-        return out != null && out > 0n ? out : null
-    }
-    const amounts = result.result as readonly bigint[]
-    const out = amounts[amounts.length - 1]
-    return out != null && out > 0n ? out : null
-}
-
 export interface SplitQuoteParams<T extends SplitRouteInput> {
     chainId: number
     tokenIn: Address
@@ -117,31 +37,27 @@ export interface SplitQuoteResult<T extends SplitRouteInput> {
     aggFeeBps: number
 }
 
-function buildLegQuoteCall<T extends SplitRouteInput>(
-    route: T,
-    amount: bigint,
-    tokenIn: Address,
-    tokenOut: Address,
-    chainId: number
-): ContractCall | null {
-    const fee = route.route.fees?.[0]
-    if (route.protocolType === 'v3' && fee == null) return null
-
-    return (
-        buildQuoteCall({
-            protocol: route.protocolType,
-            chainId,
-            dexId: route.dexId,
-            tokenIn,
-            tokenOut,
-            amountIn: amount,
-            fee,
-        }) ?? null
-    )
+export function parseQuoteAmountOut(
+    protocol: Protocol,
+    result: ReadResult | undefined
+): bigint | null {
+    if (result?.status !== 'success' || result.result == null) return null
+    const amounts = result.result as readonly bigint[]
+    const out = protocol === 'v3' ? amounts[0] : amounts[amounts.length - 1]
+    return out != null && out > 0n ? out : null
 }
 
-function feeBpsFrom(result: ReadResult | undefined): number {
-    return result?.status === 'success' ? Number(result.result) : 0
+function topTwoRoutes<T extends SplitRouteInput>(routes: T[]): [T, T] | null {
+    const bestPerDex = new Map<DEXType, T>()
+    for (const r of routes) {
+        if (r.route.isMultiHop) continue
+        const cur = bestPerDex.get(r.dexId)
+        if (!cur || r.quote.amountOut > cur.quote.amountOut) bestPerDex.set(r.dexId, r)
+    }
+    const [a, b] = [...bestPerDex.values()].sort((x, y) =>
+        y.quote.amountOut > x.quote.amountOut ? 1 : y.quote.amountOut < x.quote.amountOut ? -1 : 0
+    )
+    return a && b ? [a, b] : null
 }
 
 export async function getSplitQuote<T extends SplitRouteInput>(
@@ -149,58 +65,65 @@ export async function getSplitQuote<T extends SplitRouteInput>(
     params: SplitQuoteParams<T>
 ): Promise<SplitQuoteResult<T>> {
     const { chainId, tokenIn, tokenOut, amountIn, routes, fractions = SPLIT_FRACTIONS } = params
-    const empty: SplitQuoteResult<T> = {
-        allocation: null,
-        aggFeeBps: 0,
-    }
-
     const router = getAggRouterDeployment(chainId)?.address
-    if (!router || amountIn <= 0n) return empty
+    if (!router || amountIn <= 0n) return { allocation: null, aggFeeBps: 0 }
 
-    const feeBpsCall: ContractCall = {
+    const feeCall: ContractCall = {
         address: router,
         abi: AGG_ROUTER_JUNOSWAP_ABI as Abi,
         functionName: 'feeBps',
         args: [],
     }
-
-    const candidates = selectSplitCandidates(routes)
-    if (!candidates) {
-        const [feeRes] = await batchRead(client, [feeBpsCall])
-        return { ...empty, aggFeeBps: feeBpsFrom(feeRes) }
-    }
-
-    const [a, b] = candidates
-    const { amountsInA, amountsInB } = computeGridAmounts(amountIn, fractions)
-    const forRoute = (route: T, amounts: bigint[]) =>
-        amounts.map((amt) => buildLegQuoteCall(route, amt, tokenIn, tokenOut, chainId))
-    const gridCalls = [...forRoute(a, amountsInA), ...forRoute(b, amountsInB)]
-
-    if (gridCalls.some((c) => c === null)) {
-        const [feeRes] = await batchRead(client, [feeBpsCall])
-        return { ...empty, aggFeeBps: feeBpsFrom(feeRes) }
-    }
-
-    const results = await batchRead(client, [...(gridCalls as ContractCall[]), feeBpsCall])
-    const n = amountsInA.length
-    const aggFeeBps = feeBpsFrom(results[2 * n])
-    const grossA = amountsInA.map((_, i) => parseQuoteAmountOut(a.protocolType, results[i]))
-    const grossB = amountsInB.map((_, i) => parseQuoteAmountOut(b.protocolType, results[n + i]))
-    const bestSingleOut = a.quote.amountOut
-
-    const allocation = pickBestSplit({
-        candidateA: a,
-        candidateB: b,
-        amountsInA,
-        amountsInB,
-        grossA,
-        grossB,
-        bestSingleOut,
-        aggFeeBps,
+    const readFeeBps = (res: ReadResult | undefined) =>
+        res?.status === 'success' ? Number(res.result) : 0
+    const feeOnly = async (): Promise<SplitQuoteResult<T>> => ({
+        allocation: null,
+        aggFeeBps: readFeeBps((await batchRead(client, [feeCall]))[0]),
     })
 
-    return {
-        allocation,
-        aggFeeBps,
+    const pair = topTwoRoutes(routes)
+    if (!pair) return feeOnly()
+
+    const [routeA, routeB] = pair
+    const splits = fractions.map((f): [bigint, bigint] => {
+        const aIn = (amountIn * BigInt(Math.round(f * 1000))) / 1000n
+        return [aIn, amountIn - aIn]
+    })
+    const quoteCall = (route: T, amt: bigint) =>
+        buildQuoteCall({
+            protocol: route.protocolType,
+            chainId,
+            dexId: route.dexId,
+            tokenIn,
+            tokenOut,
+            amountIn: amt,
+            fee: route.route.fees?.[0],
+        })
+    const calls = [
+        ...splits.map(([aIn]) => quoteCall(routeA, aIn)),
+        ...splits.map(([, bIn]) => quoteCall(routeB, bIn)),
+    ]
+    if (calls.some((c) => !c)) return feeOnly()
+
+    const results = await batchRead(client, [...(calls as ContractCall[]), feeCall])
+    const n = splits.length
+    const aggFeeBps = readFeeBps(results[2 * n])
+    const feeMul = BigInt(10000 - aggFeeBps)
+
+    let allocation: SplitAllocation<T> | null = null
+    for (let i = 0; i < n; i++) {
+        const [amountInA, amountInB] = splits[i]!
+        if (amountInA <= 0n || amountInB <= 0n) continue
+
+        const outA = parseQuoteAmountOut(routeA.protocolType, results[i])
+        const outB = parseQuoteAmountOut(routeB.protocolType, results[n + i])
+        if (outA == null || outB == null) continue
+
+        const predictedNetOut = ((outA + outB) * feeMul) / 10000n
+        if (predictedNetOut <= (allocation?.predictedNetOut ?? routeA.quote.amountOut)) continue
+
+        allocation = { routeA, routeB, amountInA, amountInB, predictedNetOut }
     }
+
+    return { allocation, aggFeeBps }
 }

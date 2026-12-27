@@ -24,161 +24,107 @@ export interface V2QuoteOutcome {
 }
 
 function pairKey(factory: Address, tokenA: Address, tokenB: Address): string {
-    const a = tokenA.toLowerCase()
-    const b = tokenB.toLowerCase()
-    const [token0, token1] = a < b ? [a, b] : [b, a]
-    return `${factory.toLowerCase()}:${token0}:${token1}`
-}
-
-export interface V2RouteCandidate {
-    dexId: DEXType
-    factory: Address
-    tokens: Address[]
-}
-
-function buildV2RouteCandidates(
-    params: Omit<RouteQuoteParams, 'amountIn' | 'maxRouteQuotes'>
-): V2RouteCandidate[] {
-    const { chainId, tokenIn, tokenOut, connectors, dexId, maxHops = MAX_HOPS } = params
-
-    const dexIds =
-        dexId === undefined ? getDexes(chainId, 'v2').map((dex) => dex.dexId) : [dexId].flat()
-    if (dexIds.length === 0) return []
-
-    const candidates: V2RouteCandidate[] = []
-    for (const id of dexIds) {
-        const cfg = findDex(chainId, id, 'v2')
-        if (!cfg?.factory) continue
-
-        const resolve = (a: Address) => native.getSwapAddress(a, chainId, cfg.wnative)
-        const rawPaths = enumerateHopPaths(
-            resolve(tokenIn),
-            resolve(tokenOut),
-            connectors.map(resolve),
-            maxHops
-        )
-
-        for (const tokens of rawPaths) {
-            candidates.push({ dexId: id, factory: cfg.factory, tokens })
-        }
-    }
-    return candidates
-}
-
-interface LegQuery {
-    call: ContractCall
-    key: string
-}
-
-function collectLegQueries(candidates: readonly V2RouteCandidate[]): LegQuery[] {
-    const seen = new Map<string, LegQuery>()
-    for (const c of candidates) {
-        for (let i = 0; i < c.tokens.length - 1; i++) {
-            const a = c.tokens[i]!
-            const b = c.tokens[i + 1]!
-            const key = pairKey(c.factory, a, b)
-            if (seen.has(key)) continue
-            seen.set(key, {
-                key,
-                call: {
-                    address: c.factory,
-                    abi: V2_FACTORY_ABI as Abi,
-                    functionName: 'getPair',
-                    args: [a, b],
-                },
-            })
-        }
-    }
-    return [...seen.values()]
-}
-
-function buildViableRoutes(
-    candidates: readonly V2RouteCandidate[],
-    existing: ReadonlyMap<string, Address>,
-    maxRouteQuotes: number = MAX_ROUTE_QUOTES
-): V2RouteCandidate[] {
-    const viable: V2RouteCandidate[] = []
-    for (const c of candidates) {
-        let dead = false
-        for (let i = 0; i < c.tokens.length - 1; i++) {
-            if (!existing.has(pairKey(c.factory, c.tokens[i]!, c.tokens[i + 1]!))) {
-                dead = true
-                break
-            }
-        }
-        if (dead) continue
-
-        viable.push(c)
-        if (viable.length >= maxRouteQuotes) return viable
-    }
-    return viable
+    const [a, b] = [tokenA.toLowerCase(), tokenB.toLowerCase()]
+    return `${factory.toLowerCase()}:${a < b ? `${a}:${b}` : `${b}:${a}`}`
 }
 
 export async function getV2Quotes(
     client: ReadClient,
     params: RouteQuoteParams
 ): Promise<V2QuoteOutcome[]> {
-    const { chainId, amountIn, maxRouteQuotes = MAX_ROUTE_QUOTES, withPriceImpact = false } = params
+    const {
+        chainId,
+        tokenIn,
+        tokenOut,
+        connectors,
+        dexId,
+        amountIn,
+        maxHops = MAX_HOPS,
+        maxRouteQuotes = MAX_ROUTE_QUOTES,
+        withPriceImpact = false,
+    } = params
 
-    const candidates = buildV2RouteCandidates(params)
+    const dexIds =
+        dexId === undefined ? getDexes(chainId, 'v2').map((d) => d.dexId) : [dexId].flat()
+    const candidates = dexIds.flatMap((id) => {
+        const cfg = findDex(chainId, id, 'v2')
+        if (!cfg?.factory) return []
+        const factory = cfg.factory
+        const resolve = (a: Address) => native.getSwapAddress(a, chainId, cfg.wnative)
+        return enumerateHopPaths(
+            resolve(tokenIn),
+            resolve(tokenOut),
+            connectors.map(resolve),
+            maxHops
+        ).map((tokens) => ({ dexId: id, factory, tokens }))
+    })
     if (candidates.length === 0) return []
 
-    const legQueries = collectLegQueries(candidates)
-    const pairResults = await batchRead(
-        client,
-        legQueries.map((q) => q.call)
-    )
+    const legCalls = new Map<string, ContractCall>()
+    for (const { factory, tokens } of candidates) {
+        for (let i = 0; i < tokens.length - 1; i++) {
+            const [a, b] = [tokens[i]!, tokens[i + 1]!]
+            const key = pairKey(factory, a, b)
+            if (!legCalls.has(key)) {
+                legCalls.set(key, {
+                    address: factory,
+                    abi: V2_FACTORY_ABI as Abi,
+                    functionName: 'getPair',
+                    args: [a, b],
+                })
+            }
+        }
+    }
 
+    const keys = [...legCalls.keys()]
+    const results = await batchRead(client, [...legCalls.values()])
     const existing = new Map<string, Address>()
-    legQueries.forEach((q, index) => {
-        const result = pairResults[index]
-        if (result?.status !== 'success') return
-        const pair = result.result as Address | undefined
-        if (pair && pair.toLowerCase() !== zeroAddress) existing.set(q.key, pair)
+    results.forEach((res, i) => {
+        const pair = res.status === 'success' ? (res.result as Address | undefined) : undefined
+        if (pair && pair.toLowerCase() !== zeroAddress) existing.set(keys[i]!, pair)
     })
 
-    const viable = buildViableRoutes(candidates, existing, maxRouteQuotes)
+    const viable = candidates
+        .filter(({ factory, tokens }) =>
+            tokens.slice(0, -1).every((a, i) => existing.has(pairKey(factory, a, tokens[i + 1]!)))
+        )
+        .slice(0, maxRouteQuotes)
     if (viable.length === 0) return []
 
     const quotes = await quoteWithReference(
         client,
         amountIn,
         viable,
-        (candidate, amount) =>
+        ({ dexId, tokens }, amount) =>
             buildQuoteCall({
                 protocol: 'v2',
                 chainId,
-                dexId: candidate.dexId,
-                tokenIn: candidate.tokens[0]!,
-                tokenOut: candidate.tokens[candidate.tokens.length - 1]!,
+                dexId,
+                tokenIn: tokens[0]!,
+                tokenOut: tokens.at(-1)!,
                 amountIn: amount,
-                path: candidate.tokens,
+                path: tokens,
             }),
-        (raw, candidate) =>
-            fromAmountsOut(
-                raw as readonly bigint[],
-                candidate.tokens.length > 2 ? 200000n : 150000n
-            ),
+        (raw, { tokens }) =>
+            fromAmountsOut(raw as readonly bigint[], tokens.length > 2 ? 200000n : 150000n),
         { withReference: withPriceImpact }
     )
 
-    const outcomes = quotes.map(({ target, quote, priceImpact, error }): V2QuoteOutcome => {
-        const filled = quote && quote.amountOut > 0n ? quote : null
-        const pair =
-            target.tokens.length === 2
-                ? (existing.get(pairKey(target.factory, target.tokens[0]!, target.tokens[1]!)) ??
-                  null)
-                : null
-
-        return {
-            dexId: target.dexId,
-            path: target.tokens,
-            pair,
-            quote: filled,
-            priceImpact: filled ? priceImpact : undefined,
-            error: filled ? null : (error ?? new Error(`Quote failed for ${target.dexId}`)),
-        }
-    })
-
-    return sortByAmountOut(outcomes)
+    return sortByAmountOut(
+        quotes.map(({ target: { dexId, factory, tokens }, quote, priceImpact, error }) => {
+            const filled = quote && quote.amountOut > 0n ? quote : null
+            const pair =
+                tokens.length === 2
+                    ? (existing.get(pairKey(factory, tokens[0]!, tokens[1]!)) ?? null)
+                    : null
+            return {
+                dexId,
+                path: tokens,
+                pair,
+                quote: filled,
+                priceImpact: filled ? priceImpact : undefined,
+                error: filled ? null : (error ?? new Error(`Quote failed for ${dexId}`)),
+            }
+        })
+    )
 }

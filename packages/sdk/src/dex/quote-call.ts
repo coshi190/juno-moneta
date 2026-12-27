@@ -1,10 +1,10 @@
 import type { Abi, Address } from 'viem'
 import { V2_ROUTER_ABI } from '../abis/v2-router.js'
 import { V3_QUOTER_V2_ABI } from '../abis/v3-quoter.js'
-import { findDex, type Protocol, type DEXType } from '../configs/dex.js'
-import { encodeV3Path, type ContractCall } from './plan-swap.js'
-import * as native from './native.js'
+import { findDex, type DEXType, type Protocol } from '../configs/dex.js'
 import { batchRead, type ReadClient } from './multicall.js'
+import * as native from './native.js'
+import { encodeV3Path, type ContractCall } from './plan-swap.js'
 
 interface QuoteCallInput {
     protocol: Protocol
@@ -18,54 +18,6 @@ interface QuoteCallInput {
     fee?: number
 }
 
-export function buildQuoteCall(input: QuoteCallInput): ContractCall | undefined {
-    const { protocol, chainId, dexId, tokenIn, tokenOut, amountIn } = input
-
-    if (protocol === 'v2') {
-        const config = findDex(chainId, dexId, 'v2')
-        if (!config) return undefined
-        return {
-            address: config.router,
-            abi: V2_ROUTER_ABI as Abi,
-            functionName: 'getAmountsOut',
-            args: [
-                amountIn,
-                native.resolveSwapPath(input.path ?? [tokenIn, tokenOut], chainId, config.wnative),
-            ],
-        }
-    }
-
-    const config = findDex(chainId, dexId, 'v3')
-    if (!config) return undefined
-
-    if (input.path && input.path.length > 2 && input.fees) {
-        return {
-            address: config.quoter,
-            abi: V3_QUOTER_V2_ABI as Abi,
-            functionName: 'quoteExactInput',
-            args: [encodeV3Path(native.resolveSwapPath(input.path, chainId), input.fees), amountIn],
-        }
-    }
-
-    const fee = input.fee ?? input.fees?.[0]
-    if (fee === undefined) return undefined
-
-    return {
-        address: config.quoter,
-        abi: V3_QUOTER_V2_ABI as Abi,
-        functionName: 'quoteExactInputSingle',
-        args: [
-            {
-                tokenIn: native.getSwapAddress(tokenIn, chainId),
-                tokenOut: native.getSwapAddress(tokenOut, chainId),
-                amountIn,
-                fee,
-                sqrtPriceLimitX96: 0n,
-            },
-        ],
-    }
-}
-
 export interface QuoteResult {
     amountOut: bigint
     sqrtPriceX96After: bigint
@@ -73,39 +25,16 @@ export interface QuoteResult {
     gasEstimate: bigint
 }
 
-export function fromQuoterV2(
-    tuple: readonly [bigint, bigint, number | bigint, bigint]
-): QuoteResult {
-    return {
-        amountOut: tuple[0],
-        sqrtPriceX96After: tuple[1],
-        initializedTicksCrossed: Number(tuple[2]),
-        gasEstimate: tuple[3],
-    }
-}
-
-export function fromAmountsOut(amounts: readonly bigint[], gasEstimate = 150000n): QuoteResult {
-    return {
-        amountOut: amounts[amounts.length - 1] ?? 0n,
-        sqrtPriceX96After: 0n,
-        initializedTicksCrossed: 0,
-        gasEstimate,
-    }
-}
-
-const REFERENCE_DIVISOR = 1000n
-
-function computePriceImpactPercent(
-    fullAmountOut: bigint,
-    amountIn: bigint,
-    referenceAmountOut: bigint,
-    referenceAmountIn: bigint
-): number | undefined {
-    if (referenceAmountOut <= 0n || referenceAmountIn <= 0n || amountIn <= 0n) return undefined
-    const num = fullAmountOut * referenceAmountIn
-    const den = amountIn * referenceAmountOut
-    const ratioBps = Number((num * 10000n) / den)
-    return Math.max(0, (10000 - ratioBps) / 100)
+export interface RouteQuoteParams {
+    chainId: number
+    tokenIn: Address
+    tokenOut: Address
+    amountIn: bigint
+    dexId?: DEXType | DEXType[]
+    connectors: Address[]
+    maxHops?: number
+    maxRouteQuotes?: number
+    withPriceImpact?: boolean
 }
 
 interface ReferencedQuote<T> {
@@ -115,73 +44,119 @@ interface ReferencedQuote<T> {
     error: Error | null
 }
 
+export function buildQuoteCall(input: QuoteCallInput): ContractCall | undefined {
+    const { protocol, chainId, dexId, tokenIn, tokenOut, amountIn, path, fees, fee } = input
+
+    if (protocol === 'v2') {
+        const dex = findDex(chainId, dexId, 'v2')
+        if (!dex) return undefined
+        const swapPath = native.resolveSwapPath(path ?? [tokenIn, tokenOut], chainId, dex.wnative)
+        return {
+            address: dex.router,
+            abi: V2_ROUTER_ABI as Abi,
+            functionName: 'getAmountsOut',
+            args: [amountIn, swapPath],
+        }
+    }
+
+    const dex = findDex(chainId, dexId, 'v3')
+    if (!dex) return undefined
+    const base = { address: dex.quoter, abi: V3_QUOTER_V2_ABI as Abi }
+
+    if (path && path.length > 2 && fees) {
+        return {
+            ...base,
+            functionName: 'quoteExactInput',
+            args: [encodeV3Path(native.resolveSwapPath(path, chainId), fees), amountIn],
+        }
+    }
+
+    const singleFee = fee ?? fees?.[0]
+    if (singleFee === undefined) return undefined
+    return {
+        ...base,
+        functionName: 'quoteExactInputSingle',
+        args: [
+            {
+                tokenIn: native.getSwapAddress(tokenIn, chainId),
+                tokenOut: native.getSwapAddress(tokenOut, chainId),
+                amountIn,
+                fee: singleFee,
+                sqrtPriceLimitX96: 0n,
+            },
+        ],
+    }
+}
+
+export const fromQuoterV2 = (
+    [amountOut, sqrtPriceX96After, ticks, gasEstimate]: readonly [
+        bigint,
+        bigint,
+        number | bigint,
+        bigint,
+    ]
+): QuoteResult => ({
+    amountOut,
+    sqrtPriceX96After,
+    initializedTicksCrossed: Number(ticks),
+    gasEstimate,
+})
+
+export const fromAmountsOut = (amounts: readonly bigint[], gasEstimate = 150000n): QuoteResult => ({
+    amountOut: amounts.at(-1) ?? 0n,
+    sqrtPriceX96After: 0n,
+    initializedTicksCrossed: 0,
+    gasEstimate,
+})
+
+const priceImpactPercent = (out: bigint, amountIn: bigint, refOut: bigint, refIn: bigint) =>
+    refOut > 0n && refIn > 0n && amountIn > 0n
+        ? Math.max(0, (10000 - Number((out * refIn * 10000n) / (amountIn * refOut))) / 100)
+        : undefined
+
 export async function quoteWithReference<T>(
     client: ReadClient,
     amountIn: bigint,
     targets: readonly T[],
     buildCall: (target: T, amount: bigint) => ContractCall | undefined,
     decode: (raw: unknown, target: T) => QuoteResult,
-    opts: { withReference?: boolean } = {}
+    { withReference = true }: { withReference?: boolean } = {}
 ): Promise<ReferencedQuote<T>[]> {
-    const referenceAmountIn = amountIn / REFERENCE_DIVISOR
-    const withReference = (opts.withReference ?? true) && referenceAmountIn > 0n
+    const refIn = amountIn / 1000n
+    const useRef = withReference && refIn > 0n
 
     const calls: ContractCall[] = []
-    const entries = targets.flatMap((target) => {
+    const entries: { target: T; index: number }[] = []
+    for (const target of targets) {
         const call = buildCall(target, amountIn)
-        if (!call) return []
-        const index = calls.length
+        if (!call) continue
+        entries.push({ target, index: calls.length })
         calls.push(call)
-        if (withReference) calls.push(buildCall(target, referenceAmountIn)!)
-        return [{ target, index }]
-    })
+        if (useRef) calls.push(buildCall(target, refIn)!)
+    }
 
     const results = await batchRead(client, calls)
 
     return entries.map(({ target, index }) => {
-        const result = results[index]
-        if (result?.status !== 'success') {
-            return { target, quote: null, priceImpact: undefined, error: result?.error ?? null }
+        const res = results[index]
+        if (res?.status !== 'success') {
+            return { target, quote: null, priceImpact: undefined, error: res?.error ?? null }
         }
-
-        const refResult = withReference ? results[index + 1] : undefined
-        const quote = decode(result.result, target)
-        const referenceAmountOut =
-            refResult?.status === 'success' ? decode(refResult.result, target).amountOut : 0n
-
+        const quote = decode(res.result, target)
+        const ref = useRef ? results[index + 1] : undefined
+        const refOut = ref?.status === 'success' ? decode(ref.result, target).amountOut : 0n
         return {
             target,
             quote,
-            priceImpact: computePriceImpactPercent(
-                quote.amountOut,
-                amountIn,
-                referenceAmountOut,
-                referenceAmountIn
-            ),
+            priceImpact: priceImpactPercent(quote.amountOut, amountIn, refOut, refIn),
             error: null,
         }
     })
 }
 
-export interface QuoteParams {
-    chainId: number
-    tokenIn: Address
-    tokenOut: Address
-    amountIn: bigint
-    dexId?: DEXType | DEXType[]
-}
-
-export interface RouteQuoteParams extends QuoteParams {
-    connectors: Address[]
-    maxHops?: number
-    maxRouteQuotes?: number
-    withPriceImpact?: boolean
-}
-
 export function sortByAmountOut<T extends { quote: QuoteResult | null }>(outcomes: T[]): T[] {
     return outcomes.sort((a, b) => {
-        if (!a.quote || !b.quote) return a.quote ? -1 : b.quote ? 1 : 0
-        if (a.quote.amountOut === b.quote.amountOut) return 0
-        return a.quote.amountOut > b.quote.amountOut ? -1 : 1
+        const diff = (b.quote?.amountOut ?? -1n) - (a.quote?.amountOut ?? -1n)
+        return diff > 0n ? 1 : diff < 0n ? -1 : 0
     })
 }

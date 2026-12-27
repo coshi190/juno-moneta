@@ -8,15 +8,6 @@ import type { ContractCall } from './plan-swap.js'
 
 const MAX_CROSS_CONNECTORS = 3
 
-export interface HopOption {
-    dexId: DEXType
-    protocol: Protocol
-    factory: Address
-    tokenIn: Address
-    tokenOut: Address
-    fee?: number
-}
-
 export interface CrossDexHop {
     dexId: DEXType
     protocol: Protocol
@@ -31,126 +22,6 @@ export interface CrossDexLeg {
     predictedOut: bigint
 }
 
-function candidateHopOptions(tokenInW: Address, tokenOutW: Address, chainId: number): HopOption[] {
-    if (tokenInW.toLowerCase() === tokenOutW.toLowerCase()) return []
-    const options: HopOption[] = []
-
-    for (const cfg of getDexes(chainId, 'v2')) {
-        if (!cfg.factory || !cfg.router) continue
-        options.push({
-            dexId: cfg.dexId,
-            protocol: 'v2',
-            factory: cfg.factory,
-            tokenIn: tokenInW,
-            tokenOut: tokenOutW,
-        })
-    }
-
-    for (const cfg of getDexes(chainId, 'v3')) {
-        if (!cfg.factory || !cfg.quoter) continue
-        for (const fee of cfg.feeTiers) {
-            options.push({
-                dexId: cfg.dexId,
-                protocol: 'v3',
-                factory: cfg.factory,
-                tokenIn: tokenInW,
-                tokenOut: tokenOutW,
-                fee,
-            })
-        }
-    }
-
-    return options
-}
-
-function pickBestHopOption(
-    options: readonly HopOption[],
-    outputs: readonly (bigint | null)[]
-): { option: HopOption; output: bigint } | null {
-    let best: { option: HopOption; output: bigint } | null = null
-    for (let i = 0; i < options.length; i++) {
-        const out = outputs[i]
-        if (out == null || out <= 0n) continue
-        if (!best || out > best.output) best = { option: options[i]!, output: out }
-    }
-    return best
-}
-
-function toCrossDexHop(o: HopOption): CrossDexHop {
-    return {
-        dexId: o.dexId,
-        protocol: o.protocol,
-        factory: o.factory,
-        tokenIn: o.tokenIn,
-        tokenOut: o.tokenOut,
-        fee: o.fee,
-    }
-}
-
-function buildCrossDexLeg(
-    hop1: { option: HopOption; output: bigint },
-    hop2: { option: HopOption; output: bigint }
-): CrossDexLeg {
-    return {
-        hops: [toCrossDexHop(hop1.option), toCrossDexHop(hop2.option)],
-        predictedOut: hop2.output,
-    }
-}
-
-function selectConnectors(
-    tokenInW: Address,
-    tokenOutW: Address,
-    connectors: readonly Address[],
-    max: number = MAX_CROSS_CONNECTORS
-): Address[] {
-    const seen = new Set([tokenInW.toLowerCase(), tokenOutW.toLowerCase()])
-    const out: Address[] = []
-    for (const c of connectors) {
-        if (out.length >= max) break
-        const l = c.toLowerCase()
-        if (seen.has(l)) continue
-        seen.add(l)
-        out.push(c)
-    }
-    return out
-}
-
-interface OptionBatch<T> {
-    context: T
-    options: HopOption[]
-    start: number
-}
-
-function buildRound<T>(
-    groups: readonly { context: T; options: HopOption[]; amountIn: bigint }[],
-    chainId: number
-): { calls: ContractCall[]; batches: OptionBatch<T>[] } {
-    const calls: ContractCall[] = []
-    const batches: OptionBatch<T>[] = []
-
-    for (const { context, options, amountIn } of groups) {
-        const quotable: HopOption[] = []
-        const start = calls.length
-        for (const o of options) {
-            const call = buildQuoteCall({
-                protocol: o.protocol,
-                chainId,
-                dexId: o.dexId,
-                tokenIn: o.tokenIn,
-                tokenOut: o.tokenOut,
-                amountIn,
-                fee: o.fee,
-            })
-            if (!call) continue
-            quotable.push(o)
-            calls.push(call)
-        }
-        if (quotable.length > 0) batches.push({ context, options: quotable, start })
-    }
-
-    return { calls, batches }
-}
-
 export interface CrossDexQuoteParams {
     chainId: number
     tokenIn: Address
@@ -160,6 +31,80 @@ export interface CrossDexQuoteParams {
     maxConnectors?: number
 }
 
+function candidateHops(tokenIn: Address, tokenOut: Address, chainId: number): CrossDexHop[] {
+    if (tokenIn.toLowerCase() === tokenOut.toLowerCase()) return []
+    const v2: CrossDexHop[] = getDexes(chainId, 'v2')
+        .filter((d) => d.factory && d.router)
+        .map((d) => ({ dexId: d.dexId, protocol: 'v2', factory: d.factory, tokenIn, tokenOut }))
+    const v3: CrossDexHop[] = getDexes(chainId, 'v3')
+        .filter((d) => d.factory && d.quoter)
+        .flatMap((d) =>
+            d.feeTiers.map((fee) => ({
+                dexId: d.dexId,
+                protocol: 'v3',
+                factory: d.factory,
+                tokenIn,
+                tokenOut,
+                fee,
+            }))
+        )
+    return [...v2, ...v3]
+}
+
+function selectConnectors(
+    tokenIn: Address,
+    tokenOut: Address,
+    connectors: readonly Address[],
+    max = MAX_CROSS_CONNECTORS
+): Address[] {
+    const seen = new Set([tokenIn.toLowerCase(), tokenOut.toLowerCase()])
+    const out: Address[] = []
+    for (const c of connectors) {
+        if (out.length >= max) break
+        const key = c.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push(c)
+    }
+    return out
+}
+
+async function quoteBestHops<T>(
+    client: ReadClient,
+    chainId: number,
+    groups: readonly { context: T; tokenIn: Address; tokenOut: Address; amountIn: bigint }[]
+): Promise<{ context: T; hop: CrossDexHop; output: bigint }[]> {
+    const calls: ContractCall[] = []
+    const batches: { context: T; hops: CrossDexHop[]; start: number }[] = []
+
+    for (const { context, tokenIn, tokenOut, amountIn } of groups) {
+        const hops: CrossDexHop[] = []
+        const start = calls.length
+        for (const hop of candidateHops(tokenIn, tokenOut, chainId)) {
+            const call = buildQuoteCall({ ...hop, chainId, amountIn })
+            if (!call) continue
+            hops.push(hop)
+            calls.push(call)
+        }
+        if (hops.length) batches.push({ context, hops, start })
+    }
+    if (!calls.length) return []
+
+    const results = await batchRead(client, calls)
+    const winners: { context: T; hop: CrossDexHop; output: bigint }[] = []
+
+    for (const { context, hops, start } of batches) {
+        let best: { hop: CrossDexHop; output: bigint } | null = null
+        for (let i = 0; i < hops.length; i++) {
+            const hop = hops[i]!
+            const output = parseQuoteAmountOut(hop.protocol, results[start + i])
+            if (output && output > 0n && (!best || output > best.output)) best = { hop, output }
+        }
+        if (best) winners.push({ context, ...best })
+    }
+    return winners
+}
+
 export async function getCrossDexQuote(
     client: ReadClient,
     params: CrossDexQuoteParams
@@ -167,59 +112,36 @@ export async function getCrossDexQuote(
     const { chainId, amountIn, connectors, maxConnectors } = params
     if (amountIn <= 0n) return null
 
-    const tokenInW = native.getSwapAddress(params.tokenIn, chainId)
-    const tokenOutW = native.getSwapAddress(params.tokenOut, chainId)
-    if (tokenInW.toLowerCase() === tokenOutW.toLowerCase()) return null
+    const tokenIn = native.getSwapAddress(params.tokenIn, chainId)
+    const tokenOut = native.getSwapAddress(params.tokenOut, chainId)
+    if (tokenIn.toLowerCase() === tokenOut.toLowerCase()) return null
 
-    const selected = selectConnectors(tokenInW, tokenOutW, connectors, maxConnectors)
-    if (selected.length === 0) return null
+    const selected = selectConnectors(tokenIn, tokenOut, connectors, maxConnectors)
+    if (!selected.length) return null
 
-    const round1 = buildRound(
-        selected.map((connector) => ({
-            context: connector,
-            options: candidateHopOptions(tokenInW, connector, chainId),
-            amountIn,
-        })),
-        chainId
+    const hop1s = await quoteBestHops(
+        client,
+        chainId,
+        selected.map((connector) => ({ context: connector, tokenIn, tokenOut: connector, amountIn }))
     )
-    if (round1.calls.length === 0) return null
+    if (!hop1s.length) return null
 
-    const results1 = await batchRead(client, round1.calls)
-
-    const hop1PerConnector: { connector: Address; option: HopOption; mid: bigint }[] = []
-    for (const { context: connector, options, start } of round1.batches) {
-        const outs = options.map((o, i) => parseQuoteAmountOut(o.protocol, results1[start + i]))
-        const best = pickBestHopOption(options, outs)
-        if (best) hop1PerConnector.push({ connector, option: best.option, mid: best.output })
-    }
-    if (hop1PerConnector.length === 0) return null
-
-    const round2 = buildRound(
-        hop1PerConnector.map((hop1) => ({
-            context: hop1,
-            options: candidateHopOptions(hop1.connector, tokenOutW, chainId),
-            amountIn: hop1.mid,
-        })),
-        chainId
+    const hop2s = await quoteBestHops(
+        client,
+        chainId,
+        hop1s.map((hop1) => ({
+            context: hop1.hop,
+            tokenIn: hop1.context,
+            tokenOut,
+            amountIn: hop1.output,
+        }))
     )
-    if (round2.calls.length === 0) return null
 
-    const results2 = await batchRead(client, round2.calls)
-
-    type Pair = {
-        hop1: { option: HopOption; output: bigint }
-        hop2: { option: HopOption; output: bigint }
-    }
-    let best: Pair | null = null
-    for (const { context: hop1, options, start } of round2.batches) {
-        const outs = options.map((o, i) => parseQuoteAmountOut(o.protocol, results2[start + i]))
-        const bestHop2 = pickBestHopOption(options, outs)
-        if (!bestHop2) continue
-        if (!best || bestHop2.output > best.hop2.output) {
-            best = { hop1: { option: hop1.option, output: hop1.mid }, hop2: bestHop2 }
+    let best: CrossDexLeg | null = null
+    for (const { context: hop1, hop: hop2, output } of hop2s) {
+        if (!best || output > best.predictedOut) {
+            best = { hops: [hop1, hop2], predictedOut: output }
         }
     }
-    if (!best) return null
-
-    return buildCrossDexLeg(best.hop1, best.hop2)
+    return best
 }
