@@ -88,14 +88,12 @@ export function buildQuoteCall(input: QuoteCallInput): ContractCall | undefined 
     }
 }
 
-export const fromQuoterV2 = (
-    [amountOut, sqrtPriceX96After, ticks, gasEstimate]: readonly [
-        bigint,
-        bigint,
-        number | bigint,
-        bigint,
-    ]
-): QuoteResult => ({
+export const fromQuoterV2 = ([amountOut, sqrtPriceX96After, ticks, gasEstimate]: readonly [
+    bigint,
+    bigint,
+    number | bigint,
+    bigint,
+]): QuoteResult => ({
     amountOut,
     sqrtPriceX96After,
     initializedTicksCrossed: Number(ticks),

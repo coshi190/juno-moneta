@@ -122,7 +122,12 @@ export async function getCrossDexQuote(
     const hop1s = await quoteBestHops(
         client,
         chainId,
-        selected.map((connector) => ({ context: connector, tokenIn, tokenOut: connector, amountIn }))
+        selected.map((connector) => ({
+            context: connector,
+            tokenIn,
+            tokenOut: connector,
+            amountIn,
+        }))
     )
     if (!hop1s.length) return null
 
